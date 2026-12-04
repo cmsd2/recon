@@ -372,13 +372,16 @@ happened.
 
 ## What comes next
 
-Two tracks. The **protocol** track continues the book's sequence: an accrual detector, periodic
+Three tracks. The **protocol** track continues the book's sequence: an accrual detector, periodic
 re-announcement of standing facts, bounding the receiver-side sets that still grow with messages
 handled, and the log protocols above Multi-Paxos (ZAB, viewstamped replication, Raft). The
 **evidence** track builds what lets a failure be found rather than anticipated: per-node clocks and
 skew, indeterminate outcomes in the trace, a concurrent workload generator, and a checker written
 once against the total-order log port. Non-transitive partitions, invocations in the trace,
-shrinking, and logging and tracing are built.
+shrinking, and logging and tracing are built. The **real-world** track holds what a deployment needs
+beyond both: a snapshot and reconfiguration for Multi-Paxos, a simulator that counts bytes and
+models link capacity so large payloads can delay a heartbeat, traffic classes, digest-push gossip,
+size limits, admission at a configured capacity, and transport last.
 
 [`docs/roadmap.md`](docs/roadmap.md) has each item in full, with the decisions already taken: why
 indications are not paired to invocations, why re-announcement without an attribution test would
@@ -400,7 +403,7 @@ waits on transport under constraint 5.
 | [`docs/bounded-space.md`](docs/bounded-space.md) | Transcriptions versus implementations, the rule that state is bounded by membership, a window or a capacity but never by messages handled, and an audit of which abstractions currently break it. |
 | [`docs/conditional-guarantees.md`](docs/conditional-guarantees.md) | Why every guarantee is bounded by a scope, why the end of that scope is a first-class event, and why a layer that cannot bridge a scope ending must propagate it. |
 | [`docs/scope-annotated-modules.md`](docs/scope-annotated-modules.md) | The formal companion: an extension to the book's module notation, proved conservative, with composition rules and a lower bound on what a layer can bridge. |
-| [`docs/roadmap.md`](docs/roadmap.md) | The protocol and evidence tracks, item by item, with the decisions each one records. |
+| [`docs/roadmap.md`](docs/roadmap.md) | The protocol, evidence and real-world tracks, item by item, with the decisions each one records and the simulator gaps that hide payload cost. |
 | [`DEFECTS.md`](DEFECTS.md) | The 2026-08 contract audit: every module read against its quoted pseudocode, twenty defects, and the test that now holds each fix in place. |
 
 Module and algorithm numbers refer to Cachin, Guerraoui & Rodrigues, 2nd edition, except where a
