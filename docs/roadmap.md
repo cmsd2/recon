@@ -3,9 +3,12 @@
 This was the `Next` section of `README.md` until 2026-09. It is kept whole because the items record
 decisions as well as intentions; the README carries a summary.
 
-Two tracks. The **protocol** track continues the book's sequence; the **evidence** track builds what
+Three tracks. The **protocol** track continues the book's sequence; the **evidence** track builds what
 would let a failure be found rather than anticipated. They are independent until the last item,
-where they meet.
+where they meet. The **real-world** track, added in 2026-11 and set out
+[at the end](#the-real-world-track), collects what a deployment needs that neither of the other two
+supplies: the parts of Multi-Paxos outside its paper, a simulator that knows messages have size, and
+the transport.
 
 ```
 protocol track                        evidence track
@@ -166,8 +169,8 @@ Building it cost three changes to `recon-core`, each found by the compiler rathe
   keeping its own record. The key is passed as data rather than captured, so a slot is still one
   fixed function, which is what `Slot`'s own note about not capturing was protecting.
 
-**Item 5 had no page, and that was the open question. It is answered, and the first of three changes
-is built.** Multi-Paxos is not in Cachin at all, so the source is van Renesse & Altinbuken's *Paxos
+**Item 5 had no page, and that was the open question. It is answered, and all three of the survey's
+§4 changes are applied.** Multi-Paxos is not in Cachin at all, so the source is van Renesse & Altinbuken's *Paxos
 Made Moderately Complex* — the 2015 ACM Computing Surveys edition, not the 2011 Cornell report of the
 same title. It was chosen over Kirsch & Amir's *Paxos for System Builders* for the reason
 [`docs/bounded-space.md`](bounded-space.md) makes central: Kirsch & Amir specify more of what a
@@ -206,6 +209,16 @@ already-active leader — split a slot before it existed. And collecting at `f +
 `f`: everything that could help a replica which missed a decision is precisely what gets collected,
 so §4.2's "replicas can learn decisions […] from one another" is not an aside but a part of the same
 change. `docs/bounded-space.md` carries both rows, now ✅, with the conditions each bound rests on.
+
+§4.3 is the third, and it makes both halves fail-recovery. Each acknowledgement follows the write it
+reveals: the promise before the `p1b`, the accept before the `p2b`, the leader's ballot round before
+the first `p1a`, the applied entry before `Ordered`. A process that returns with its acknowledged
+writes is slow, not crashed. One that lost an acknowledged write is the survey's permanent failure,
+and the stack detects it rather than recovering locally: a recovered acceptor withholds its vote
+until every member has answered with its acknowledged-write count, and a contradicted one stops and
+raises `StorageScopeEnded`. Leading is not gated, so a member gone for good leaves a recovering one a
+learner without wedging the cluster. Lifting that cost is reconfiguration, which is
+[`R2`](#r2-reconfiguration).
 
 ## A. Non-transitive partitions — **built**
 
@@ -390,8 +403,125 @@ non-vacuity discipline to it — assert the history *contained* overlapping oper
 checker can fail, by feeding it a mutated history and confirming it is rejected. A checker that has
 never rejected anything is a checker nobody has tested.
 
-## Further out
+## The real-world track
 
-Running the real thing, against a real cluster, over a real network — which is constraint 5's
-territory and not before it. The value of doing `A` to `H` first is that by then a failure Jepsen
-finds can be *reproduced* in the simulator from a seed, which is the half Jepsen itself cannot do.
+The two tracks above take the book's model as given: a message is an atom, delivery takes a delay
+drawn per message, and nothing competes for the wire. The real-world set (`CLAUDE.md`) already owes
+session links and a cost test for its members. This track is what those obligations run into once a
+payload stops being small.
+
+The prompt was a 2026-11 discussion of gossip carrying 2.4 to 3.3 KB post-quantum signatures at
+one-second finality. Its failure modes were bandwidth saturation from redundant pushes, mempools
+growing without a bound, and heartbeats queued behind bulk payloads until peers timed each other out.
+None of those can appear in this simulator today. `draw_delay` in `recon-sim/src/sim.rs` draws each
+message's latency independently, and `TraceEvent::Sent` holds the typed message with no size. A
+3 KB `DATA` and a 20-byte `REQUEST` cost the same to every test here.
+
+```
+R1. Multi-Paxos snapshot            R3. bytes in the trace
+R2. reconfiguration                  │
+                                    R4. link capacity ──▶ R5. traffic classes
+                                     │                         │
+                                    R6. digest-push gossip     │
+                                    R7. size limits            │
+                                    R8. admission at capacity  │
+                                                               ▼
+                                                    R9. transport (constraint 5)
+```
+
+`R1` and `R2` are protocol work and stand alone. `R3` to `R8` are simulator and port work, and `R4`
+is the one most of them wait for. `R9` is last because constraints 1 and 5 say so, and because by then
+the adapter has a simulated link it can be held to.
+
+### R1. A snapshot for Multi-Paxos
+
+The replica's applied sequence grows with the run, and §4.2's collection strands any replica that
+falls behind the collected window, since what could have caught it up is what got collected. Both
+module docs name a snapshot as the fix and note it is outside the paper. A snapshot bounds the
+durable log and gives a lagging replica something to install. It belongs to the real-world set, so
+it comes with a proposal, and its tests include a replica that crashes, misses the window, and must
+come back through the snapshot alone, with the other redundancies removed.
+
+### R2. Reconfiguration
+
+The survey's `isreconfig` branch, decided in a slot like any other command and taking effect
+`WINDOW` slots later. The replica already keeps the `WINDOW` guard and omits the branch. Without it, a
+member that is gone for good stays in the membership, and a recovering acceptor waiting on that
+member's answer stays a learner. Reconfiguration is what replaces it. The failure analysis covers both
+roles: the member being removed and the members deciding to remove it.
+
+### R3. Bytes in the trace
+
+The simulator moves typed values and encodes only when a test opts in, through the codec check in
+`recon-sim/src/codec.rs`. Byte accounting follows the same pattern: an opt-in mode that encodes each
+send once, the way a real driver would, and records the length on `Sent`. A cost test can then assert
+bytes per delivery beside the message count it asserts now. The suites' payloads are small integers,
+so a test of `R6` also needs payloads of a chosen size. This is what makes the comparison in `R6`
+measurable rather than argued. It changes no protocol.
+
+### R4. Link capacity
+
+A capacity per directed pair, and a serialization delay proportional to the bytes queued ahead on
+that pair, so a message's latency depends on what was sent before it. This is the fault the
+discussion hit: a burst of large payloads delays a heartbeat, and the detector accuses a process that
+never failed. With `R4` that run is seeded and replayable.
+
+It is a new fault knob, so two rules apply before it merges. Every suite whose detector it threatens
+gets a test injecting it, covering the accuser and the accused. And the knob is checked against
+`docs/conditional-guarantees.md` with the usual question: can it lose something without raising the
+event that says so? A queue that fills must either hold or end the session that fed it. Dropping
+in-session traffic while the session stays up is the defect suspension once had. The stale-write
+reconnect from the old `conn.rs` is the transport version of the answer: past a deadline, tear the
+session down.
+
+### R5. Traffic classes
+
+Once `R4` exists, a heartbeat and a 3 KB payload compete for one queue, and the fix in every real
+system is to stop them competing. A QUIC deployment puts control traffic on its own stream or in
+datagrams. The open question is where the class is declared. A send effect carrying a class hint is
+the smallest change, and keeps protocols sans-IO: the protocol says the detector's messages are
+control, and the driver decides what that means. The test is the `R4` false-suspicion run passing
+with classes and failing without them.
+
+### R6. Digest-push gossip
+
+The discussion's second question was how to weigh the round trip of have/want negotiation against
+the bandwidth of pushing every body. `lazy_probabilistic_broadcast` answers half of it: it pushes
+bodies and pulls only to repair a gap. Plumtree (Leitão, Pereira & Rodrigues, 2007; the third author
+co-wrote the book) answers the rest. It pushes bodies along a spanning tree and sends only digests
+on the other links, and it grafts a link into the tree when a digest arrives without its body inside
+a timeout. In a healthy tree each process receives each body once and pays no negotiation latency.
+The round trip is paid only where the tree is broken.
+
+It would be the third member of the gossip family, and it joins the real-world set by proposal. Its
+cost test asserts bytes, which is why it follows `R3`: by message count, a digest and a body are the
+same thing.
+
+### R7. Size limits
+
+What a layer does with a message larger than the link can carry in one piece. QUIC streams fragment
+for free and datagrams do not. A link port that states its maximum lets a layer above refuse an
+oversized send with a typed error, rather than leaving it to a transport that might fragment it,
+drop it, or stall on it. A silent drop is a scope end nobody raised.
+
+### R8. Admission at capacity
+
+`docs/bounded-space.md` permits state bounded by a configured capacity. What it does not yet say is
+what happens at the bound. A buffer of pending commands or undelivered payloads that is full must
+refuse, as a typed indication at the port, so the caller sees the refusal. Growing past the capacity
+breaks the space rule, and evicting in silence breaks the scope rule. Each bounded buffer in the
+real-world set states which it does.
+
+### R9. Transport
+
+Constraint 5: a thin adapter, best-effort `send` plus a session-changed event, over `quinn`. It
+carries the two ideas worth keeping from the first attempt's `conn.rs`: the session-epoch contract and
+the stale-write reconnect. `check-no-transport.sh` is deleted in the commit that introduces it. The
+value of doing `A` to `H` and `R3` to `R5` first is that a failure found on a real cluster can then
+be reproduced in the simulator from a seed. Jepsen cannot do that part.
+
+### Out of scope
+
+Authenticated and Byzantine models. Large signatures were the discussion's subject, but to this
+project they are payload size, and `R3` to `R7` cover payload size. The book's Byzantine chapters are
+a separate sequence, and nothing here assumes one.
