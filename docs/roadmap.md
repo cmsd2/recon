@@ -419,7 +419,7 @@ message's latency independently, and `TraceEvent::Sent` holds the typed message 
 
 ```
 R1a. defensive compaction ✓ built   R3. bytes in the trace
-R1b. Multi-Paxos snapshot            │
+R1b. Multi-Paxos snapshot ✓ built   │
 R2. reconfiguration                  │
                                     R4. link capacity ──▶ R5. traffic classes
                                      │                         │
@@ -430,7 +430,7 @@ R2. reconfiguration                  │
                                                     R9. transport (constraint 5)
 ```
 
-`R1a` is built. `R1b` and `R2` are protocol work and stand alone. `R3` to `R8` are simulator and port work, and `R4`
+`R1a` and `R1b` are built. `R2` is protocol work and stands alone. `R3` to `R8` are simulator and port work, and `R4`
 is the one most of them wait for. `R9` is last because constraints 1 and 5 say so, and because by then
 the adapter has a simulated link it can be held to.
 
@@ -448,21 +448,29 @@ restores what it retired only if collection has not run yet. The same schedule w
 zero recovers a state the acceptor never held. That test is the evidence that deferral is what makes
 a lost compaction safe.
 
-### R1b. A snapshot for Multi-Paxos
+### R1b. A snapshot for Multi-Paxos ✓ built
 
-Still open, and the model is the open question: the replica has no application state, so a snapshot
-of a log must stand in for a prefix the log can no longer serve. Either the layer above supplies its
-state, which keeps the replica a log and grows the port, or the replica folds a state machine as
-Figure 1's `op(state)` does. Whichever is chosen, a snapshot carries the slot it covers, the position
-count (positions and slots diverge by the commands decided twice) and the duplicate filter for the
-last `RETAIN` slots, and it compacts through R1a.
+The replica had no application state to snapshot because of a departure: Figure 1's replica is
+`Replica(leaders, initial_state)` and applies `op(state)`, and this module had replaced that state
+with the ordered sequence. The departure is withdrawn. The replica takes a `StateMachine` as a type
+parameter, with `Log` as the default, and §4.2's "application state that results from those
+decisions" is what moves between replicas. The alternative, the layer above supplying snapshots on
+request, was rejected: it makes the space bound depend on the caller, and it is not what the source
+describes.
 
-The replica's applied sequence grows with the run, and §4.2's collection strands any replica that
-falls behind the collected window, since what could have caught it up is what got collected. Both
-module docs name a snapshot as the fix and note it is outside the paper. A snapshot bounds the
-durable log and gives a lagging replica something to install. It belongs to the real-world set, so
-it comes with a proposal, and its tests include a replica that crashes, misses the window, and must
-come back through the snapshot alone, with the other redundancies removed.
+Two ports follow, because a bounded machine is not a log. Only the `Log` replica satisfies
+`TotalOrderLog`, so the shared log suite and both transcriptions are untouched; every replica
+satisfies the new replicated state machine port, which reports results and, for a bounded machine,
+that a snapshot stood in for positions the layer above will never see as commands. A `Log` replica
+replays those positions instead, and can now be caught up from any distance.
+
+R1a's rule decided the storage. A snapshot a replica *takes* is a compaction, safe to lose because
+the previous snapshot and the entries after it are a state it held. A snapshot it *installs* from a
+peer is an acknowledged write, because the applied report reveals it and the §4.2 watermark rests on
+it. The snapshot carries the duplicate filter, and an outstanding proposal below it is put back
+unless that filter shows it applied, which extends the retention window's existing weakening to one
+more path. The stranded-replica tests crash, drain and partition a replica while its peers pass the
+window and collect, and check that it comes back through the snapshot.
 
 ### R2. Reconfiguration
 

@@ -725,7 +725,7 @@ fn keep_max<C>(into: &mut Pvalues<C>, ballot: Ballot, slot: Slot, command: C) {
 /// proposal to the leader on its own machine, and a leader that cannot act on it passes it to the
 /// one that can. See the module documentation.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub enum SynodMsg<C> {
+pub enum SynodMsg<C, X = NoCargo> {
     /// `⟨p1a, λ, b⟩` — phase one, from a scout. `writes` is §4.3's: the sender's storage count after
     /// the round write that precedes this message, so a peer holds the count the ballot was minted
     /// under.
@@ -776,7 +776,19 @@ pub enum SynodMsg<C> {
     /// [`SynodMsg::Hello`]. A recovered process votes only once every member has answered, and one
     /// answer above its own count is a write it has lost.
     HelloAck { seen: u64 },
+    /// The replicas' own traffic, carried on this layer's link and never read here: a replica's
+    /// snapshot for a peer that has fallen past what any decision retained could fix. §4.4
+    /// colocates the replica with this layer, which is why the replica has no link of its own and
+    /// why this layer carries it. Sent once, retained nowhere: a session ending loses it whole, and
+    /// the replica that asked asks again.
+    Cargo(X),
 }
+
+/// The cargo type of a core that carries none. Uninhabited, so [`SynodMsg::Cargo`],
+/// [`Cmd::Ship`] and [`Ind::Cargo`] cannot be constructed, and a core instantiated without cargo
+/// has exactly the wire it had before cargo existed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum NoCargo {}
 
 /// This process's rewritten record — §4.3. See the module documentation for what is written when.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -813,7 +825,7 @@ pub enum Wire<M> {
 
 /// Requests from the layer above.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Cmd<C> {
+pub enum Cmd<C, X = NoCargo> {
     /// `⟨propose, s, c⟩` — propose `command` for `slot`.
     Propose { slot: Slot, command: C },
     /// How far the replica on this machine has applied — §4.2's "each replica periodically updates
@@ -833,11 +845,13 @@ pub enum Cmd<C> {
     /// The decision comes from the *replica's* store, not this layer's: this layer collected it,
     /// which is what provoked the request.
     Teach { to: NodeId, slot: Slot, command: C },
+    /// Carry `cargo` to the replica on `to`, unread. See [`SynodMsg::Cargo`].
+    Ship { to: NodeId, cargo: X },
 }
 
 /// Indications to the layer above.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Ind<C> {
+pub enum Ind<C, X = NoCargo> {
     /// `send(ρ, ⟨decision, s, c⟩)` — a majority of acceptors accepted this pvalue, so `command` is
     /// chosen for `slot`. Figure 6(a) addresses this to the replicas; there is no replica here, so
     /// it is raised to whatever is above.
@@ -869,6 +883,8 @@ pub enum Ind<C> {
     /// is this process, it has stopped and will act no further under this identity. Propagated,
     /// never absorbed: nothing here can bridge it.
     StorageScopeEnded { peer: NodeId },
+    /// The replica on `from` sent this replica `cargo`, carried unread. See [`SynodMsg::Cargo`].
+    Cargo { from: NodeId, cargo: X },
 }
 
 /// Figure 6(b)'s scout, as a field rather than a thread.
@@ -950,7 +966,11 @@ fn is_majority(waitfor: usize, acceptors: usize) -> bool {
 /// before joining rather than after. A boundary is classified and propagated; this layer bridges
 /// nothing.
 #[derive(Debug)]
-pub struct MultiPaxosSynod<C: Clone, L: VolatileLink<SynodMsg<C>> = SessionLink<SynodMsg<C>>> {
+pub struct MultiPaxosSynod<
+    C: Clone,
+    X: Clone = NoCargo,
+    L: VolatileLink<SynodMsg<C, X>> = SessionLink<SynodMsg<C, X>>,
+> {
     me: NodeId,
     /// The acceptor set, over which majorities are counted. **Fixed for the run** — see the module
     /// documentation on why changing it without deciding the change is unsound.
@@ -1030,9 +1050,10 @@ pub struct MultiPaxosSynod<C: Clone, L: VolatileLink<SynodMsg<C>> = SessionLink<
     omega: Child<EventualLeaderDetector>,
     link: Child<L>,
     _command: PhantomData<fn() -> C>,
+    _cargo: PhantomData<fn() -> X>,
 }
 
-impl<C: Clone, L: VolatileLink<SynodMsg<C>>> MultiPaxosSynod<C, L> {
+impl<C: Clone, X: Clone, L: VolatileLink<SynodMsg<C, X>>> MultiPaxosSynod<C, X, L> {
     /// The Synod protocol among `acceptors`, over a link the caller supplies.
     pub fn with_link(
         me: NodeId,
@@ -1072,6 +1093,7 @@ impl<C: Clone, L: VolatileLink<SynodMsg<C>>> MultiPaxosSynod<C, L> {
             escalate_after: detect_after,
             link: Child::new(link),
             _command: PhantomData,
+            _cargo: PhantomData,
         }
     }
 
@@ -1189,17 +1211,18 @@ impl<C: Clone, L: VolatileLink<SynodMsg<C>>> MultiPaxosSynod<C, L> {
     }
 }
 
-impl<C: Clone> MultiPaxosSynod<C, SessionLink<SynodMsg<C>>> {
+impl<C: Clone, X: Clone> MultiPaxosSynod<C, X, SessionLink<SynodMsg<C, X>>> {
     /// The Synod protocol among `acceptors`, over the session link this module defaults to.
     pub fn new(me: NodeId, acceptors: impl IntoIterator<Item = NodeId>, timing: Timing) -> Self {
         Self::with_link(me, acceptors, timing, SessionLink::new())
     }
 }
 
-impl<C, L> MultiPaxosSynod<C, L>
+impl<C, X, L> MultiPaxosSynod<C, X, L>
 where
     C: Clone,
-    L: VolatileLink<SynodMsg<C>>,
+    X: Clone,
+    L: VolatileLink<SynodMsg<C, X>>,
 {
     // ---------------------------------------------------------------- the acceptor, Figure 4
 
@@ -1895,7 +1918,7 @@ where
     // ---------------------------------------------------------------- composition
 
     /// Put one message on the wire, through the link beneath.
-    fn transmit(&mut self, to: NodeId, msg: SynodMsg<C>, cx: &mut ProtoCx<'_, Self>) {
+    fn transmit(&mut self, to: NodeId, msg: SynodMsg<C, X>, cx: &mut ProtoCx<'_, Self>) {
         self.through_link(cx, |l, ccx| l.on_cmd(L::send(to, msg), ccx));
     }
 
@@ -1936,7 +1959,7 @@ where
     }
 
     /// The four `switch receive()` arms of Figures 4 and 6, dispatched.
-    fn on_synod_msg(&mut self, from: NodeId, msg: SynodMsg<C>, cx: &mut ProtoCx<'_, Self>) {
+    fn on_synod_msg(&mut self, from: NodeId, msg: SynodMsg<C, X>, cx: &mut ProtoCx<'_, Self>) {
         // A witness first: a stopped process still remembers what it saw of its peers' storage,
         // and answering with it costs nothing and may save a peer.
         if let SynodMsg::Hello { writes } = msg {
@@ -1968,17 +1991,20 @@ where
             SynodMsg::P2b { ballot, slot, .. } => self.on_p2b(from, ballot, slot, cx),
             SynodMsg::Decision { slot, command } => self.on_decision(slot, command, cx),
             SynodMsg::Propose { slot, command } => self.on_propose(Some(from), slot, command, cx),
+            // Not this layer's to read. Handed up as it came; nothing is kept.
+            SynodMsg::Cargo(cargo) => cx.indicate(Ind::Cargo { from, cargo }),
         }
     }
 }
 
-impl<C, L> Protocol for MultiPaxosSynod<C, L>
+impl<C, X, L> Protocol for MultiPaxosSynod<C, X, L>
 where
     C: Clone,
-    L: VolatileLink<SynodMsg<C>>,
+    X: Clone,
+    L: VolatileLink<SynodMsg<C, X>>,
 {
-    type Cmd = Cmd<C>;
-    type Ind = Ind<C>;
+    type Cmd = Cmd<C, X>;
+    type Ind = Ind<C, X>;
     type Msg = Wire<L::Msg>;
     /// Whatever the link's guarantees are conditional on. This layer adds no condition of its own
     /// and bridges none of the link's.
@@ -1992,7 +2018,7 @@ where
 
     /// A request from the layer above carries no sender, which is what distinguishes it from a
     /// forwarded one: only a proposal that has *not* travelled may be forwarded.
-    fn on_cmd(&mut self, cmd: Cmd<C>, cx: &mut ProtoCx<'_, Self>) {
+    fn on_cmd(&mut self, cmd: Cmd<C, X>, cx: &mut ProtoCx<'_, Self>) {
         if self.stopped {
             return;
         }
@@ -2022,6 +2048,8 @@ where
             Cmd::Teach { to, slot, command } => {
                 self.transmit(to, SynodMsg::Decision { slot, command }, cx);
             }
+            // Once, and not retained: a session ending loses it whole, and the asker asks again.
+            Cmd::Ship { to, cargo } => self.transmit(to, SynodMsg::Cargo(cargo), cx),
             Cmd::Applied { slot_out } => {
                 self.on_applied(self.me, slot_out, cx);
                 let writes = cx.storage().writes();

@@ -273,10 +273,11 @@ log arrives again after every restart.
 | Logged read/write epoch consensus | [`logged_epoch_consensus.rs`](crates/recon-protocols/src/logged_epoch_consensus.rs) | Module 5.7, Alg. 5.9 | **implementation** | bounded by membership, plus what the stubborn children hold |
 | Logged leader-driven consensus (Paxos) | [`logged_leader_driven_consensus.rs`](crates/recon-protocols/src/logged_leader_driven_consensus.rs) | Module 5.5, Alg. 5.10–5.11 | **implementation** | bounded by membership, plus what the stubborn children hold |
 | Total-order log port | [`total_order_log.rs`](crates/recon-protocols/src/total_order_log.rs) | — | port | none |
+| Replicated state machine port | [`replicated_state_machine.rs`](crates/recon-protocols/src/replicated_state_machine.rs) | **not in Cachin**: vRA (2015) Fig. 1's `op(state)` and §4.2's state transfer | port, with the `StateMachine` trait and the `Log` machine | none |
 | Consensus-based total-order broadcast | [`consensus_based_total_order_broadcast.rs`](crates/recon-protocols/src/consensus_based_total_order_broadcast.rs) | Module 6.1, Alg. 6.1 | transcription | unbounded |
 | Logged uniform total-order broadcast | [`logged_uniform_total_order_broadcast.rs`](crates/recon-protocols/src/logged_uniform_total_order_broadcast.rs) | Module 6.12, Alg. 6.12 | transcription | unbounded, in stable storage too |
 | Multi-Paxos, the Synod protocol | [`multi_paxos_synod.rs`](crates/recon-protocols/src/multi_paxos_synod.rs) | **not in Cachin**: vRA (2015) §2 and §4.1–4.3, Figs. 4, 6, 7 | **implementation** | bounded by membership and the collection window; **on disk** too, the accepts below the watermark compacted away and collected after a delay |
-| Multi-Paxos, the replica | [`multi_paxos_replica.rs`](crates/recon-protocols/src/multi_paxos_replica.rs) | **not in Cachin**: vRA (2015) §2.1 and §4.2–4.3, Fig. 1 | **implementation** | bounded by a retention window, **on disk**; the ordered sequence is exempt |
+| Multi-Paxos, the replica | [`multi_paxos_replica.rs`](crates/recon-protocols/src/multi_paxos_replica.rs) | **not in Cachin**: vRA (2015) §2.1 and §4.2–4.3, Fig. 1 | **implementation** | bounded by a retention window and by its state machine, **on disk**, with snapshots taken as compactions and installed from a peer as writes; the `Log` machine is exempt |
 
 Two more things change in this model. Startup becomes a branch: a process with nothing in storage
 is initialised, one with something is recovered, and exactly one of the two runs. And
@@ -323,9 +324,11 @@ sequence are durable before anything reveals them, so a process that returns wit
 writes is slow rather than crashed. A disk that lost an acknowledged write is the survey's permanent
 failure, and the stack detects it where a witness is reachable — a process announces its
 acknowledged-write count on recovery and a peer holding a higher one has seen a write it no longer
-has — then stops and propagates the ending, rather than voting on state it cannot vouch for. What
-remains is a snapshot to bound the durable log and reconfiguration to replace a dead member, each a
-later change. Single-instance Paxos stays out: it is the book's stepping stone and is kept as one.
+has — then stops and propagates the ending, rather than voting on state it cannot vouch for. The
+replica takes Figure 1's application state as a type parameter, defaulting to the log: a machine
+that takes snapshots bounds the durable state, and a replica stranded past the retention window
+installs a peer's snapshot through the core, so none is left behind for good. What remains is
+reconfiguration to replace a dead member, a later change. Single-instance Paxos stays out: it is the book's stepping stone and is kept as one.
 
 ### Detectors versus quorums
 
@@ -379,7 +382,7 @@ handled, and the log protocols above Multi-Paxos (ZAB, viewstamped replication, 
 skew, indeterminate outcomes in the trace, a concurrent workload generator, and a checker written
 once against the total-order log port. Non-transitive partitions, invocations in the trace,
 shrinking, and logging and tracing are built. The **real-world** track holds what a deployment needs
-beyond both: a snapshot and reconfiguration for Multi-Paxos, a simulator that counts bytes and
+beyond both: reconfiguration for Multi-Paxos (its snapshot is built), a simulator that counts bytes and
 models link capacity so large payloads can delay a heartbeat, traffic classes, digest-push gossip,
 size limits, admission at a configured capacity, and transport last.
 
@@ -488,7 +491,7 @@ a test claims to protect, and require the red.
 
 [`check-durability-tests.sh`](scripts/check-durability-tests.sh) builds with
 `--features lose-storage-on-restart`, which makes `Sim::restart` discard what was written, and
-requires the thirty-three tests registered in the script to fail. One that still passes is
+requires the thirty-six tests registered in the script to fail. One that still passes is
 reading the network rather than the disk, and in this project the network is always an available
 answer: the stubborn children retransmit everything they have ever sent on every tick, so the
 backlog in flight holds a full copy of the run. The audit that produced the list found two tests
@@ -565,12 +568,12 @@ cargo test --workspace -- --nocapture                 # with output
 | [`tests/logged_leader_driven_consensus.rs`](crates/recon-protocols/tests/logged_leader_driven_consensus.rs) | Paxos under crashes, recoveries and a lying detector at once, with a non-vacuity half for all three, and dying inside the decision write | 12 |
 | [`tests/total_order_log.rs`](crates/recon-protocols/tests/total_order_log.rs) | the shared suite, written against the port and run against all three implementations: total order, validity, no duplication, the read and its prefix consistency, a flat send rate, survivors still ordering after a permanent crash, and a non-vacuity half requiring overlapping operations | 29 |
 | [`tests/logged_uniform_total_order_broadcast.rs`](crates/recon-protocols/tests/logged_uniform_total_order_broadcast.rs) | what only the fail-recovery member claims: the sequence survives a restart from its own storage, with the restarted process cut off from the network first so the retransmission backlog cannot rebuild it | 7 |
-| [`tests/multi_paxos_synod.rs`](crates/recon-protocols/tests/multi_paxos_synod.rs) | the Synod protocol: a checker fed from the trace after every event; a seeded sweep beside hand-driven schedules for the edges randomness misses; the lost-message liveness violations with one message dropped; §4.4's colocated deployment; §4.1's state reduction; the cost identity at two membership sizes; §4.2's collection, including agreement across a collection that left the acceptors remembering nothing; and §4.3 — the promise, the accepts and the ballot round durable before they are revealed, an accept answered in phase one after a restart, a recovered leader minting above every ballot it used, a truncated or empty disk detected by a witness, a member gone for good keeping a recovery a learner, and the write cost as an identity; and the watermark as a compaction — one per advance and no write, the disk bounded once collected, a lost compaction voting again from the state before it, and the same schedule without deferral recovering a state never held | 74 |
-| [`tests/multi_paxos_replica.rs`](crates/recon-protocols/tests/multi_paxos_replica.rs) | the replica of Figure 1: a passive process's append ordered by the leader, the window and its release, a command that loses its slot and comes back, decisions delivered in reverse and again, Liu et al.'s fourth liveness violation driven with one decision dropped, and §4.2's retention window with a stranded replica catching up from a peer; and §4.3 — the sequence surviving a restart from its own disk, a recovered replica appending anew and catching up on what it missed, a durable incarnation keeping a post-restart append from being read as a duplicate, and a storage scope ending propagated; and the core's compaction leaving every applied record in place, with a replica recovering after that compaction is lost | 30 |
+| [`tests/multi_paxos_synod.rs`](crates/recon-protocols/tests/multi_paxos_synod.rs) | the Synod protocol: a checker fed from the trace after every event; a seeded sweep beside hand-driven schedules for the edges randomness misses; the lost-message liveness violations with one message dropped; §4.4's colocated deployment; §4.1's state reduction; the cost identity at two membership sizes; §4.2's collection, including agreement across a collection that left the acceptors remembering nothing; and §4.3 — the promise, the accepts and the ballot round durable before they are revealed, an accept answered in phase one after a restart, a recovered leader minting above every ballot it used, a truncated or empty disk detected by a witness, a member gone for good keeping a recovery a learner, and the write cost as an identity; and the watermark as a compaction — one per advance and no write, the disk bounded once collected, a lost compaction voting again from the state before it, and the same schedule without deferral recovering a state never held; and the replicas' cargo carried unread, to the named peer only, lost whole at a session ending and never resent by the core | 76 |
+| [`tests/multi_paxos_replica.rs`](crates/recon-protocols/tests/multi_paxos_replica.rs) | the replica of Figure 1: a passive process's append ordered by the leader, the window and its release, a command that loses its slot and comes back, decisions delivered in reverse and again, Liu et al.'s fourth liveness violation driven with one decision dropped, and §4.2's retention window with a stranded replica catching up from a peer; and §4.3 — the sequence surviving a restart from its own disk, a recovered replica appending anew and catching up on what it missed, a durable incarnation keeping a post-restart append from being read as a duplicate, and a storage scope ending propagated; and the core's compaction leaving every applied record in place, with a replica recovering after that compaction is lost; and a replica over a counter machine — the same state and results everywhere, a duplicate applied once, snapshots taken as compactions and recovered from, a lost snapshot recovering the state before it, bounded on disk at any run length, installs written then compacted and surviving a restart, a requeued proposal applied once, a stranded counter or log replica caught up through a snapshot with every log position replayed, and no snapshot sent in a settled run | 46 |
 | [`tests/shrinking_a_real_defect.rs`](crates/recon-protocols/tests/shrinking_a_real_defect.rs) | the shrinker against a defect this project had, put back behind a test-only switch | 3 |
 
-739 across the suites above, plus nine unit tests inside `recon-core` and six doctests (four of them
-`compile_fail`): 754 in total, all in one process. One further test is `#[ignore]`d because it
+757 across the suites above, plus twelve unit tests (nine inside `recon-core`, three inside
+`recon-protocols`) and nine doctests (six of them `compile_fail`): 778 in total, all in one process. One further test is `#[ignore]`d because it
 generates `rendered_scenario.rs.inc` rather than checking anything; the test that compares the
 committed output against the renderer does the checking.
 

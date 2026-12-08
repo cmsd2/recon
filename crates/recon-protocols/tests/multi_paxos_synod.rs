@@ -22,7 +22,7 @@ use rand::SeedableRng;
 use rand_chacha::ChaCha8Rng;
 use recon_core::{Effect, Event, MemStore, NodeId, Store, Time, TimerId, step_noting};
 use recon_protocols::multi_paxos_synod::{
-    Accepted, Ballot, Cmd, Durable, Ind, MultiPaxosSynod, Pvalue, Slot, SynodMsg, Wire,
+    Accepted, Ballot, Cmd, Durable, Ind, MultiPaxosSynod, NoCargo, Pvalue, Slot, SynodMsg, Wire,
 };
 use recon_protocols::session_link::SessionLink;
 use recon_protocols::{Note, Timing};
@@ -50,7 +50,7 @@ fn resend_after() -> Duration {
     timing().detect_after / 2
 }
 
-type Synod = MultiPaxosSynod<u32, SessionLink<SynodMsg<u32>>>;
+type Synod = MultiPaxosSynod<u32, NoCargo, SessionLink<SynodMsg<u32>>>;
 type Msg = Wire<SynodMsg<u32>>;
 
 fn synod_over(members: &'static [NodeId]) -> impl Fn(NodeId) -> Synod {
@@ -333,6 +333,8 @@ impl Cost {
                 Wire::Synod(SynodMsg::Hello { .. }) | Wire::Synod(SynodMsg::HelloAck { .. }) => {
                     c.hello += 1
                 }
+                // This core carries no cargo; the type says so.
+                Wire::Synod(SynodMsg::Cargo(none)) => match *none {},
             }
         }
         c
@@ -3403,6 +3405,76 @@ fn without_deferral_the_same_schedule_recovers_a_state_never_held() {
     assert_eq!(s.trace().truncations_past_collection(), 1, "the trace says it reached past one");
     assert_eq!(s.at(A).collected_below(), 0, "the earlier watermark");
     assert_eq!(s.at(A).accepted_count(), 0, "without the accepts that watermark says it holds");
+}
+
+// ------------------------------------------------- the replicas' cargo, carried unread
+
+/// A core that carries a `u64` for the replicas above it.
+type Carrier = MultiPaxosSynod<u32, u64, SessionLink<SynodMsg<u32, u64>>>;
+
+fn carriers(seed: u64) -> Sim<Carrier> {
+    let mut s: Sim<Carrier> = Sim::new(synchronous(seed).sessions(), &FIVE, |me| {
+        MultiPaxosSynod::new(me, FIVE.iter().copied(), timing())
+    });
+    s.deliver_session_events();
+    s.run_for(Duration::from_millis(400));
+    s
+}
+
+fn cargo_sent(s: &Sim<Carrier>) -> usize {
+    s.trace().sends().filter(|(_, _, m)| matches!(m, Wire::Synod(SynodMsg::Cargo(_)))).count()
+}
+
+fn cargo_received(s: &Sim<Carrier>) -> Vec<(NodeId, NodeId, u64)> {
+    s.trace()
+        .indications()
+        .filter_map(|(at, ind)| match ind {
+            Ind::Cargo { from, cargo } => Some((at, *from, *cargo)),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn cargo_reaches_the_named_peers_replica_and_nobody_else() {
+    let mut s = carriers(70);
+    s.command(A, Cmd::Ship { to: C, cargo: 42 });
+    s.run_for(Duration::from_millis(200));
+    assert_eq!(cargo_received(&s), vec![(C, A, 42)], "C's replica got it, unchanged, once");
+    assert_eq!(cargo_sent(&s), 1, "sent once");
+}
+
+#[test]
+fn cargo_lost_at_a_session_ending_is_not_resent_by_the_core() {
+    // A session ending loses an unknown suffix, which the seed draws, so look across seeds for the
+    // runs in which the cargo itself was in the part lost, and require of each of them that nothing
+    // resent it.
+    let mut lost_runs = 0;
+    for seed in 0..40u64 {
+        let mut s = carriers(seed);
+        s.command(A, Cmd::Ship { to: C, cargo: 42 });
+        s.step_now();
+        assert_eq!(cargo_sent(&s), 1, "seed {seed}: in flight");
+        // A session ending, not a partition: a partition does not retract what is already in
+        // flight, and an ending is what loses a suffix.
+        s.break_session(A, C);
+        s.deliver_session_events();
+        let lost = s.trace().events().iter().any(|e| {
+            matches!(
+                e,
+                recon_sim::TraceEvent::SuffixLost { msg: Wire::Synod(SynodMsg::Cargo(_)), .. }
+            )
+        });
+        if !lost {
+            continue;
+        }
+        lost_runs += 1;
+        s.run_for(Duration::from_secs(1));
+        assert!(s.has_session(A, C), "seed {seed}: the session came back, so a resend had a way");
+        assert!(cargo_received(&s).is_empty(), "seed {seed}: lost whole, never half-delivered");
+        assert_eq!(cargo_sent(&s), 1, "seed {seed}: the core sent nothing on its own account");
+    }
+    assert!(lost_runs > 0, "some seed must lose the cargo for the check to mean anything");
 }
 
 mod common;
