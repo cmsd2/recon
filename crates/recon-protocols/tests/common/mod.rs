@@ -64,3 +64,36 @@ macro_rules! assert_send_rate_flat {
     }};
 }
 pub(crate) use assert_send_rate_flat;
+
+/// How many records [`recon_sim::Sim::restart_truncated`] must take from `node` so that exactly
+/// `writes` acknowledged writes go.
+///
+/// A truncation takes records newest first, and a compaction is a record that is not a write: a
+/// process whose watermark advanced after its last write has compactions on top. A test that means
+/// to lose writes counts back past them, here, from the trace's own account of what was written,
+/// rather than guessing a number that a change in write cadence silently turns into "lost only
+/// compactions". Assumes no process died inside a write, since the trace does not say whether that
+/// write landed.
+pub fn records_covering_writes<M, I, N, C>(
+    events: &[recon_sim::TraceEvent<M, I, N, C>],
+    node: NodeId,
+    writes: u64,
+) -> u64 {
+    let mut records = 0;
+    let mut seen = 0;
+    for e in events.iter().rev() {
+        if seen == writes {
+            break;
+        }
+        if let recon_sim::TraceEvent::Wrote { node: n, kind, .. } = e {
+            if *n != node {
+                continue;
+            }
+            records += 1;
+            if *kind != recon_core::WriteKind::Compact {
+                seen += 1;
+            }
+        }
+    }
+    records
+}

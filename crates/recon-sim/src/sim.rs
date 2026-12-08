@@ -47,6 +47,19 @@ enum Scheduled<P: Protocol> {
     /// Retry establishing every session that is not up. A deployed link keeps trying on its own
     /// rather than waiting for the layers above to transmit, so the model does too.
     Reconnect,
+    /// Collect what compaction `number` of `node`'s store retired, once `Config::collect_after`
+    /// has passed since it.
+    Collect {
+        node: NodeId,
+        number: u64,
+    },
+}
+
+/// What a restart asks the disk to have lost.
+enum Loss {
+    Nothing,
+    Everything,
+    Last(u64),
 }
 
 /// Whether a process is handling events, and if not, why.
@@ -113,6 +126,10 @@ pub struct Sim<P: Protocol> {
     storage: BTreeMap<NodeId, MemStore<P::Meta, P::Entry>>,
     /// Processes whose next write is fatal — dying mid-`fsync`.
     doomed: BTreeSet<NodeId>,
+    /// Compactions whose retired entries are due to be collected, by process and compaction
+    /// number. `true` once the collection came due while the process was not running: a disk's
+    /// collection is issued by the process that owns it, so it waits for the process.
+    collections: BTreeMap<(NodeId, u64), bool>,
     trace: ProtoTrace<P>,
     /// One source of operation identities for the whole run, as `next_timer` is for timers.
     next_op: u64,
@@ -170,6 +187,7 @@ where
             session_scope: None,
             storage: BTreeMap::new(),
             doomed: BTreeSet::new(),
+            collections: BTreeMap::new(),
             trace: Trace::default(),
             next_op: 0,
             notes: Vec::new(),
@@ -244,6 +262,12 @@ where
     /// Borrow what a process has written down. `None` if it has written nothing.
     pub fn storage(&self, node: NodeId) -> Option<&MemStore<P::Meta, P::Entry>> {
         self.storage.get(&node)
+    }
+
+    /// How many entries `node`'s disk physically holds, live and retired together: what a bound on
+    /// disk is asserted against. Retired entries count until they are collected.
+    pub fn held(&self, node: NodeId) -> usize {
+        self.storage.get(&node).map_or(0, |s| s.held())
     }
 
     /// The processes in this run, in a stable order.
@@ -336,6 +360,7 @@ where
         let at = self.now;
         self.record(TraceEvent::Resumed { at, node });
         self.release_deferred(node);
+        self.release_collections(node);
     }
 
     /// Bring a crashed `node` back, with everything its storage acknowledged.
@@ -344,7 +369,7 @@ where
     /// there is nothing held to release. What survived is in storage, and is handed back through
     /// `on_recovery`. For a suspension use [`Sim::resume`].
     pub fn restart(&mut self, node: NodeId) {
-        self.restart_losing(node, Lost::Nothing);
+        self.restart_losing(node, Loss::Nothing);
     }
 
     /// Bring a crashed `node` back with **nothing** in storage, as if its disk were new.
@@ -359,21 +384,27 @@ where
     /// *every* restart so that the durability guard can ask every existing test at once whether it
     /// depends on the disk. This is a knob for one test to spend on one process.
     pub fn restart_empty(&mut self, node: NodeId) {
-        self.restart_losing(node, Lost::Everything);
+        self.restart_losing(node, Loss::Everything);
     }
 
-    /// Bring a crashed `node` back with its last `n` acknowledged writes gone, and its storage
-    /// otherwise complete — a disk that acknowledged what it had not kept.
+    /// Bring a crashed `node` back with its last `n` acknowledged records gone, and its storage
+    /// otherwise complete — a disk that acknowledged what it had not kept. Writes and compactions
+    /// are both records, newest first.
     ///
     /// What the process reads is a valid earlier state: whole values, a prefix of the sequence,
     /// and a write count that agrees with what it finds. Nothing it can read says anything was
-    /// lost, which is the whole of the fault. The trace records how many writes actually went,
-    /// which is fewer than `n` only if the process had made fewer.
+    /// lost, which is the whole of the fault. The trace records how many writes and compactions
+    /// actually went, which is fewer than `n` only if the process had made fewer.
+    ///
+    /// **Taking back a compaction** restores the entries it retired if they are still on disk. If
+    /// the driver has already collected them, the metadata reverts without them — a state the
+    /// process never held — and the trace says the truncation reached past a collection. That is
+    /// the firmware fault `Config::collect_after` exists to keep out of reach.
     pub fn restart_truncated(&mut self, node: NodeId, n: u64) {
-        self.restart_losing(node, Lost::Last(n));
+        self.restart_losing(node, Loss::Last(n));
     }
 
-    fn restart_losing(&mut self, node: NodeId, lost: Lost) {
+    fn restart_losing(&mut self, node: NodeId, lost: Loss) {
         match self.nodes.get_mut(&node) {
             Some(n) if n.liveness == Liveness::Crashed => n.liveness = Liveness::Running,
             Some(_) => panic!("restart({node}): not crashed — resume() is for a suspension"),
@@ -401,13 +432,13 @@ where
         self.storage.remove(&node);
 
         let lost = match lost {
-            Lost::Nothing => Lost::Nothing,
-            Lost::Everything => {
+            Loss::Nothing => Lost::Nothing,
+            Loss::Everything => {
                 self.storage.remove(&node);
                 Lost::Everything
             }
-            Lost::Last(n) => {
-                let taken = self.storage.get_mut(&node).map(|s| s.truncate(n)).unwrap_or(0);
+            Loss::Last(n) => {
+                let taken = self.storage.get_mut(&node).map(|s| s.truncate(n)).unwrap_or_default();
                 Lost::Last(taken)
             }
         };
@@ -418,6 +449,63 @@ where
             self.run_handler(node, |p, cx| p.on_recovery(cx));
         } else {
             self.run_handler(node, |p, cx| p.on_init(cx));
+        }
+        // After the disk's losses, never before: collection is issued by the running process, so
+        // what came due while it was down is collected now, from whatever the restart left.
+        self.release_collections(node);
+    }
+
+    /// Schedule, now, every collection of `node`'s that came due while it was not running.
+    fn release_collections(&mut self, node: NodeId) {
+        let at = self.now;
+        let waiting: Vec<u64> = self
+            .collections
+            .iter_mut()
+            .filter(|((n, _), waiting)| *n == node && **waiting)
+            .map(|((_, number), waiting)| {
+                *waiting = false;
+                *number
+            })
+            .collect();
+        for number in waiting {
+            self.schedule(at, Scheduled::Collect { node, number });
+        }
+    }
+
+    /// Note every compaction `node`'s last handler made, and arrange its collection: at once if
+    /// the delay is zero and the process is still running, otherwise `collect_after` from now.
+    fn arrange_collections(&mut self, node: NodeId) {
+        let fresh: Vec<u64> = match self.storage.get(&node) {
+            Some(s) => {
+                s.uncollected().filter(|n| !self.collections.contains_key(&(node, *n))).collect()
+            }
+            None => return,
+        };
+        for number in fresh {
+            self.collections.insert((node, number), false);
+            if self.config.collect_after.is_zero() {
+                self.collect(node, number);
+            } else {
+                let at = self.now + self.config.collect_after;
+                self.schedule(at, Scheduled::Collect { node, number });
+            }
+        }
+    }
+
+    /// Collect compaction `number` of `node`'s, if the process is running; otherwise leave it
+    /// waiting for the process to run again.
+    fn collect(&mut self, node: NodeId, number: u64) {
+        if self.stopped(node) {
+            if let Some(waiting) = self.collections.get_mut(&(node, number)) {
+                *waiting = true;
+            }
+            return;
+        }
+        self.collections.remove(&(node, number));
+        let entries = self.storage.get_mut(&node).map_or(0, |s| s.collect(number));
+        if entries > 0 {
+            let at = self.now;
+            self.record(TraceEvent::Collected { at, node, entries });
         }
     }
 
@@ -607,6 +695,7 @@ where
                 self.record(TraceEvent::Invoked { at, node, op, cmd: cmd.clone() });
                 self.run_handler(node, |p, cx| p.on_cmd(cmd, cx));
             }
+            Scheduled::Collect { node, number } => self.collect(node, number),
             Scheduled::Reconnect => {
                 self.reconnect_sweep();
                 let at = self.now + self.config.reconnect_interval;
@@ -758,8 +847,12 @@ where
             self.effects = effects;
             self.record(TraceEvent::DiedWriting { at, node });
             self.crash(node);
+            // A compaction that landed as the process died is still owed its collection, after the
+            // crash so that `collect` holds it until the process runs again.
+            self.arrange_collections(node);
             return;
         }
+        self.arrange_collections(node);
 
         for effect in effects.drain(..) {
             match effect {
@@ -1197,6 +1290,17 @@ impl<Me, En> Store<Me, En> for FaultyStore<'_, Me, En> {
 
     fn end(&self) -> Position {
         self.inner.end()
+    }
+
+    /// One write to the fault model, like any other: it lands whole or not at all.
+    fn compact(&mut self, meta: Me, keep: &dyn Fn(&En) -> bool) {
+        if self.allow(WriteKind::Compact) {
+            self.inner.compact(meta, keep);
+        }
+    }
+
+    fn compactions(&self) -> u64 {
+        self.inner.compactions()
     }
 
     /// Counts what landed: a write this store refused never reached `inner`, so a process killed

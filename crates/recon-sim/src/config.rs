@@ -51,6 +51,26 @@ pub struct Config {
     /// Protocols such as the stubborn link retransmit forever by design, so a run is bounded
     /// by time or by this, never by quiescence.
     pub max_steps: u64,
+    /// How long after a compaction its retired entries are collected from disk.
+    ///
+    /// The assumed bound on how long a disk's firmware may hold an acknowledged write unpersisted.
+    /// A compaction retires entries rather than deleting them, so that a disk which persists the
+    /// deletion and loses the compaction cannot leave a state the process never held; collecting
+    /// after this delay is what keeps the deletion behind the compaction. **The defence holds only
+    /// for losses within the delay**: a truncated restart that takes back a compaction already
+    /// collected recovers into a state the process never held, and the trace says so.
+    ///
+    /// Zero collects in the same instant as the compaction, which is the configuration a test uses
+    /// to show the fault the delay prevents.
+    ///
+    /// **Checked against `docs/conditional-guarantees.md`**: can collection lose something without
+    /// the event that says so? On its own, no. It removes only entries a compaction retired, which no
+    /// read returns, so nothing a process can observe changes, and each collection is recorded as
+    /// `TraceEvent::Collected`. What it can do is make a *later* loss worse: a truncated restart
+    /// that takes back a collected compaction recovers a state the process never held. That loss is
+    /// the truncation's, it is recorded on the `Recovered` event as reaching past a collection, and
+    /// detecting it is the protocol's job, as for every storage loss.
+    pub collect_after: Duration,
 }
 
 impl Default for Config {
@@ -67,6 +87,9 @@ impl Default for Config {
             sessions: false,
             reconnect_interval: Duration::from_millis(5),
             max_steps: 1_000_000,
+            // An order above typical write-back windows, and long against the suites' runs: a test
+            // that needs collection to happen sets it.
+            collect_after: Duration::from_secs(1),
         }
     }
 }
@@ -160,6 +183,12 @@ impl Config {
 
     pub fn max_steps(mut self, n: u64) -> Self {
         self.max_steps = n;
+        self
+    }
+
+    /// How long after a compaction its retired entries are collected. See the field.
+    pub fn collect_after(mut self, d: Duration) -> Self {
+        self.collect_after = d;
         self
     }
 }

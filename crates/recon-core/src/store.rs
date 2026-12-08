@@ -8,6 +8,7 @@
 //! larger than memory a read is a real disk read; that is a bound of this interface.
 
 use core::convert::Infallible;
+use std::collections::BTreeMap;
 
 /// A position in the appended sequence.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
@@ -39,7 +40,34 @@ pub trait Store<Meta, Entry> {
     /// the store rather than of any protocol, which is why it is here and not reconstructed by each
     /// protocol that needs it — that would be a counter in every metadata record and a rewrite per
     /// append.
+    ///
+    /// **Compactions are not counted here.** Losing one loses nothing a peer depended on, because
+    /// the state before it is one the process held (see [`Store::compact`]). Counting it would let a
+    /// lost compaction read as a lost promise, and a peer's witness would stop a process whose
+    /// recovered state is valid. [`Store::compactions`] counts them instead.
     fn writes(&self) -> u64;
+
+    /// Replace the metadata and keep only the entries `keep` accepts, in **one** write.
+    ///
+    /// An entry `keep` rejects is **retired**, not deleted: no read after this returns it, and it
+    /// stays on disk until the driver collects it, a configured time later. A protocol has no way to
+    /// collect. The reason is firmware that acknowledges what it has not kept: a disk can persist a
+    /// deletion and lose the write that made the deleted records redundant. Deleting as the
+    /// compaction is written turns that into lost state; retiring leaves the earlier state on disk
+    /// until a collection issued long after the compaction's acknowledgement.
+    ///
+    /// Positions are stable. A surviving entry keeps the position it was appended at, [`Store::end`]
+    /// does not move, and the next append takes the position it would have taken anyway.
+    ///
+    /// **A compaction must hold only what is safe to lose.** The state before it must remain one
+    /// the protocol can recover from correctly, even after peers have seen effects emitted after the
+    /// compaction. A promise, an accept, or anything else a peer depends on is a write, not part of
+    /// a compaction.
+    fn compact(&mut self, meta: Meta, keep: &dyn Fn(&Entry) -> bool);
+
+    /// How many compactions have returned through this store. Counted apart from
+    /// [`Store::writes`], by the same rules, so that a cost identity can still account for them.
+    fn compactions(&self) -> u64;
 }
 
 /// What a child that keeps nothing durably is handed.
@@ -73,6 +101,14 @@ impl Store<Infallible, Infallible> for NoStore {
     }
 
     fn writes(&self) -> u64 {
+        0
+    }
+
+    fn compact(&mut self, meta: Infallible, _keep: &dyn Fn(&Infallible) -> bool) {
+        match meta {}
+    }
+
+    fn compactions(&self) -> u64 {
         0
     }
 }
@@ -211,6 +247,17 @@ impl<Parent, Child, En> Store<Child, Infallible> for SlotStore<'_, Parent, Child
     fn writes(&self) -> u64 {
         self.parent.writes()
     }
+
+    /// One compaction of the parent's record with this child's part replaced. The child has no
+    /// entries, so every parent entry is kept.
+    fn compact(&mut self, child: Child, _keep: &dyn Fn(&Infallible) -> bool) {
+        let whole = (self.slot.write)(self.parent.get(), child);
+        self.parent.compact(whole, &|_| true);
+    }
+
+    fn compactions(&self) -> u64 {
+        self.parent.compactions()
+    }
 }
 
 /// Where a child's appended entries live inside its parent's sequence.
@@ -323,6 +370,16 @@ impl<Parent, Child, K, En> Store<Child, Infallible> for KeyedSlotStore<'_, Paren
     fn writes(&self) -> u64 {
         self.parent.writes()
     }
+
+    /// As for a plain slot: one compaction of the parent's record, every parent entry kept.
+    fn compact(&mut self, child: Child, _keep: &dyn Fn(&Infallible) -> bool) {
+        let whole = (self.slot.write)(self.parent.get(), &self.key, child);
+        self.parent.compact(whole, &|_| true);
+    }
+
+    fn compactions(&self) -> u64 {
+        self.parent.compactions()
+    }
 }
 
 /// What a child that keeps metadata **and** appends is handed: both halves of its parent's record,
@@ -358,63 +415,175 @@ impl<Parent, Child, En, CEn> Store<Child, CEn> for FullSlotStore<'_, Parent, Chi
     fn writes(&self) -> u64 {
         self.parent.writes()
     }
+
+    /// One compaction of the parent's store: its record with the child's part replaced, and every
+    /// entry that is not the child's kept. The child cannot name a parent entry, so it cannot retire
+    /// one; the signature enforces that rather than a comment.
+    fn compact(&mut self, child: Child, keep: &dyn Fn(&CEn) -> bool) {
+        let whole = (self.slot.write)(self.parent.get(), child);
+        let project = self.entries.project;
+        self.parent.compact(whole, &|e| project(e).is_none_or(keep));
+    }
+
+    fn compactions(&self) -> u64 {
+        self.parent.compactions()
+    }
 }
 
 /// A store held in memory: the simulator's, and a test's.
 ///
-/// Every write is journaled as what it displaced, so that the last `n` writes can be taken back
-/// in order — [`MemStore::truncate`], which is how the simulator models a disk that acknowledged
-/// what it had not kept. The journal is what a file's dead records are: the metadata values a
-/// later write replaced. It grows with the writes a run makes, exactly as an uncompacted file
-/// would, and a simulator run is short enough that nothing here compacts it.
+/// Every write is journaled as what it displaced, so that the last `n` records can be taken back in
+/// order — [`MemStore::truncate`], which is how the simulator models a disk that acknowledged what
+/// it had not kept. The journal is what a file's dead records are: the metadata values a later
+/// write replaced. It grows with the writes a run makes and is the simulator's history rather than
+/// a model of the disk's size; [`MemStore::held`] is the disk's size.
+///
+/// # Compaction, and the collection a protocol cannot do
+///
+/// [`Store::compact`] marks entries retired. They stay here, invisible to reads, until the driver
+/// calls [`MemStore::collect`] with that compaction's number, which removes them. Until then a
+/// truncation that takes the compaction back restores them, and the process recovers into the
+/// state it held before compacting. After it, the truncation restores the metadata and cannot
+/// restore the entries, which is a state the process never held, and [`Truncated`] says the
+/// truncation reached past a collection. That second outcome is the firmware fault deferral exists
+/// to prevent: a deletion persisted, the record that made it redundant lost.
 #[derive(Debug, Clone)]
 pub struct MemStore<Meta, Entry> {
     meta: Option<Meta>,
-    entries: Vec<Entry>,
-    /// One record per write that returned, newest last: what undoing it restores.
+    /// Every entry still on disk, by the position it was appended at, live or retired. An ordered
+    /// map so positions stay stable across a compaction and iteration order is the sequence's.
+    entries: BTreeMap<u64, Held<Entry>>,
+    /// One past the last position ever appended. Does not move on compaction or collection.
+    end: u64,
+    /// One record per write or compaction that returned, newest last: what undoing it restores.
     undo: Vec<Undo<Meta>>,
+    /// Records in `undo` that are writes, and that are compactions: kept rather than counted,
+    /// because a protocol reads the write count on every message it sends.
+    writes: u64,
+    compactions: u64,
+    /// Compactions whose retired entries are still on disk, by compaction number.
+    uncollected: BTreeMap<u64, Vec<u64>>,
+    /// The number the next compaction takes.
+    next_compaction: u64,
 }
 
-/// What taking one write back restores.
+#[derive(Debug, Clone)]
+struct Held<Entry> {
+    entry: Entry,
+    retired: bool,
+}
+
+/// What taking one record back restores.
 #[derive(Debug, Clone)]
 enum Undo<Meta> {
     /// A replacement: the value it replaced, `None` if there was none.
     Set(Option<Meta>),
     /// An append: the last entry goes.
     Append,
+    /// A compaction: the metadata it replaced, and the positions it retired.
+    Compact { meta: Option<Meta>, retired: Vec<u64>, number: u64 },
+}
+
+/// What [`MemStore::truncate`] took back.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Truncated {
+    /// Writes — replacements and appends — taken back.
+    pub writes: u64,
+    /// Compactions taken back.
+    pub compactions: u64,
+    /// Whether a compaction taken back had already had its retired entries collected, so that
+    /// what it retired could not be restored.
+    pub past_collection: bool,
 }
 
 impl<Meta, Entry> Default for MemStore<Meta, Entry> {
     fn default() -> Self {
-        MemStore { meta: None, entries: Vec::new(), undo: Vec::new() }
+        MemStore {
+            meta: None,
+            entries: BTreeMap::new(),
+            end: 0,
+            undo: Vec::new(),
+            writes: 0,
+            compactions: 0,
+            uncollected: BTreeMap::new(),
+            next_compaction: 0,
+        }
     }
 }
 
 impl<Meta, Entry> MemStore<Meta, Entry> {
-    /// Nothing written yet — what distinguishes a first start from a restart.
+    /// Nothing on disk — what distinguishes a first start from a restart.
     pub fn is_empty(&self) -> bool {
         self.meta.is_none() && self.entries.is_empty()
     }
 
+    /// Entries a read can see.
     pub fn len(&self) -> usize {
+        self.entries.values().filter(|h| !h.retired).count()
+    }
+
+    /// Entries physically on disk, live and retired together: the disk's size, which is what a
+    /// bound on disk is asserted against.
+    pub fn held(&self) -> usize {
         self.entries.len()
     }
 
-    /// Take back the last `n` writes, newest first, as a disk that acknowledged them and then lost
-    /// them would. What remains is a valid earlier state: whole values, a prefix of the sequence,
-    /// and a count that says nothing was lost. Returns how many were actually taken back, which is
-    /// fewer than `n` only if fewer had been made.
-    pub fn truncate(&mut self, n: u64) -> u64 {
-        let mut taken = 0;
-        while taken < n {
+    /// The compactions whose retired entries are still on disk, by number. What a driver schedules
+    /// collections from.
+    pub fn uncollected(&self) -> impl Iterator<Item = u64> + '_ {
+        self.uncollected.keys().copied()
+    }
+
+    /// Remove the entries compaction `number` retired. The driver's operation, never a protocol's.
+    /// Returns how many were removed: none if the compaction was taken back or already collected.
+    pub fn collect(&mut self, number: u64) -> u64 {
+        let Some(retired) = self.uncollected.remove(&number) else { return 0 };
+        let mut removed = 0;
+        for p in retired {
+            if self.entries.get(&p).is_some_and(|h| h.retired) {
+                self.entries.remove(&p);
+                removed += 1;
+            }
+        }
+        removed
+    }
+
+    /// Take back the last `n` records, newest first, as a disk that acknowledged them and then lost
+    /// them would. Writes and compactions are both records.
+    ///
+    /// What remains is a valid earlier state — whole values, a prefix of the sequence, and a count
+    /// that says nothing was lost — unless a compaction taken back had been collected, in which
+    /// case its metadata reverts without the entries it retired and [`Truncated::past_collection`]
+    /// says so.
+    pub fn truncate(&mut self, n: u64) -> Truncated {
+        let mut taken = Truncated::default();
+        while taken.writes + taken.compactions < n {
             match self.undo.pop() {
-                Some(Undo::Set(previous)) => self.meta = previous,
+                Some(Undo::Set(previous)) => {
+                    self.meta = previous;
+                    self.writes -= 1;
+                    taken.writes += 1;
+                }
                 Some(Undo::Append) => {
-                    self.entries.pop();
+                    self.end -= 1;
+                    self.entries.remove(&self.end);
+                    self.writes -= 1;
+                    taken.writes += 1;
+                }
+                Some(Undo::Compact { meta, retired, number }) => {
+                    self.meta = meta;
+                    self.uncollected.remove(&number);
+                    for p in retired {
+                        match self.entries.get_mut(&p) {
+                            Some(h) => h.retired = false,
+                            None => taken.past_collection = true,
+                        }
+                    }
+                    self.compactions -= 1;
+                    taken.compactions += 1;
                 }
                 None => break,
             }
-            taken += 1;
         }
         taken
     }
@@ -428,24 +597,49 @@ impl<Meta, Entry> Store<Meta, Entry> for MemStore<Meta, Entry> {
     fn set(&mut self, meta: Meta) {
         let previous = self.meta.replace(meta);
         self.undo.push(Undo::Set(previous));
+        self.writes += 1;
     }
 
     fn append(&mut self, entry: Entry) -> Position {
-        let at = Position(self.entries.len() as u64);
-        self.entries.push(entry);
+        let at = self.end;
+        self.entries.insert(at, Held { entry, retired: false });
+        self.end += 1;
         self.undo.push(Undo::Append);
-        at
+        self.writes += 1;
+        Position(at)
     }
 
     fn read_from(&self, from: Position) -> Vec<&Entry> {
-        self.entries.iter().skip(from.0 as usize).collect()
+        self.entries.range(from.0..).filter(|(_, h)| !h.retired).map(|(_, h)| &h.entry).collect()
     }
 
     fn end(&self) -> Position {
-        Position(self.entries.len() as u64)
+        Position(self.end)
     }
 
     fn writes(&self) -> u64 {
-        self.undo.len() as u64
+        self.writes
+    }
+
+    fn compact(&mut self, meta: Meta, keep: &dyn Fn(&Entry) -> bool) {
+        let previous = self.meta.replace(meta);
+        let mut retired = Vec::new();
+        for (p, h) in self.entries.iter_mut() {
+            if !h.retired && !keep(&h.entry) {
+                h.retired = true;
+                retired.push(*p);
+            }
+        }
+        let number = self.next_compaction;
+        self.next_compaction += 1;
+        if !retired.is_empty() {
+            self.uncollected.insert(number, retired.clone());
+        }
+        self.undo.push(Undo::Compact { meta: previous, retired, number });
+        self.compactions += 1;
+    }
+
+    fn compactions(&self) -> u64 {
+        self.compactions
     }
 }

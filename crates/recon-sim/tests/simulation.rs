@@ -2,7 +2,7 @@
 //! observed is the simulator's behaviour and not a protocol's.
 
 use core::time::Duration;
-use recon_core::{NodeId, Position, ProtoCx, Protocol, Store, Time, TimerId};
+use recon_core::{NodeId, Position, ProtoCx, Protocol, Store, Time, TimerId, WriteKind};
 use recon_sim::{Config, DropReason, Lost, ProtoTraceEvent, Sim, TraceEvent};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -1095,6 +1095,9 @@ enum LedgerCmd {
     RecordAndTell(u32, NodeId),
     /// Send without writing anything.
     TellOnly(NodeId),
+    /// Compact: write the total down again and retire every appended amount. Safe to lose, because
+    /// the amounts and the record before it say the same total.
+    Squash,
 }
 
 #[derive(Debug, Default)]
@@ -1134,6 +1137,9 @@ impl Protocol for Keeper {
                 cx.send(peer, self.total);
             }
             LedgerCmd::TellOnly(peer) => cx.send(peer, self.total),
+            LedgerCmd::Squash => cx
+                .storage()
+                .compact(Ledger { total: self.total, told: self.told.clone() }, &|_| false),
         }
     }
 
@@ -1959,4 +1965,146 @@ fn an_ordinary_restart_loses_nothing() {
         e,
         TraceEvent::Recovered { node, had_state: true, lost: Lost::Nothing, .. } if *node == A
     )));
+}
+
+// ---------------------------------------------------------------- compaction, and collecting later
+
+fn squashers(seed: u64, collect_after: Duration) -> Sim<Keeper> {
+    Sim::new(Config::default().seed(seed).collect_after(collect_after), &[A, B], |_| {
+        Keeper::default()
+    })
+}
+
+/// Two amounts recorded, then a compaction retiring both: four writes and one compaction.
+fn record_and_squash(s: &mut Sim<Keeper>) {
+    s.command(A, LedgerCmd::Record(1));
+    s.command(A, LedgerCmd::Record(2));
+    s.command(A, LedgerCmd::Squash);
+    s.step_now();
+}
+
+#[test]
+fn collection_waits_a_second_by_default_and_the_delay_is_configurable() {
+    assert_eq!(Config::default().collect_after, Duration::from_secs(1));
+    assert_eq!(Config::default().collect_after(Duration::ZERO).collect_after, Duration::ZERO);
+}
+
+#[test]
+fn an_interrupted_compaction_is_all_or_nothing() {
+    let mut landed = 0;
+    let mut dropped = 0;
+    for seed in 0..40u64 {
+        let mut s = squashers(seed, Duration::from_secs(1));
+        s.command(A, LedgerCmd::Record(1));
+        s.command(A, LedgerCmd::Record(2));
+        s.step_now();
+        s.crash_on_next_write(A);
+        s.command(A, LedgerCmd::Squash);
+        s.step_now();
+        assert!(s.is_stopped(A), "seed {seed}: it died in the compaction");
+        s.restart(A);
+        let st = s.storage(A).unwrap();
+        assert_eq!(st.writes(), 4, "seed {seed}: the writes before it are untouched");
+        match (st.compactions(), st.len()) {
+            (1, 0) => landed += 1,
+            (0, 2) => dropped += 1,
+            other => panic!("seed {seed}: part of a compaction: {other:?}"),
+        }
+    }
+    assert!(landed > 0 && dropped > 0, "both outcomes must occur for the check to mean anything");
+}
+
+#[test]
+fn nothing_is_collected_before_the_delay() {
+    let mut s = squashers(80, Duration::from_millis(100));
+    record_and_squash(&mut s);
+    s.run_for(Duration::from_millis(50));
+    assert_eq!(s.storage(A).unwrap().len(), 0, "retired: no read sees them");
+    assert_eq!(s.held(A), 2, "and still on disk");
+    assert_eq!(s.trace().collections(), 0);
+}
+
+#[test]
+fn retired_entries_are_collected_after_the_delay() {
+    let mut s = squashers(81, Duration::from_millis(100));
+    record_and_squash(&mut s);
+    s.run_for(Duration::from_millis(150));
+    assert_eq!(s.held(A), 0, "collected");
+    assert_eq!(s.trace().collections(), 1);
+    assert!(s.trace().events().iter().any(|e| matches!(
+        e,
+        TraceEvent::Collected { node, entries: 2, .. } if *node == A
+    )));
+}
+
+#[test]
+fn a_crashed_process_collects_nothing_until_it_runs_again() {
+    let mut s = squashers(82, Duration::from_millis(100));
+    record_and_squash(&mut s);
+    s.crash(A);
+    s.run_for(Duration::from_millis(200));
+    assert_eq!(s.held(A), 2, "the collection came due while it was down, and waited");
+    assert_eq!(s.trace().collections(), 0);
+
+    s.restart(A);
+    s.step_now();
+    assert_eq!(s.held(A), 0, "collected once it was running again");
+    assert_eq!(s.trace().collections(), 1);
+}
+
+#[test]
+fn a_zero_delay_collects_in_the_instant_of_the_compaction() {
+    let mut s = squashers(83, Duration::ZERO);
+    record_and_squash(&mut s);
+    assert_eq!(s.held(A), 0);
+    let at = |want: fn(&TraceEvent<_, _, _, _>) -> bool| {
+        s.trace().events().iter().find(|e| want(e)).map(|e| e.at()).expect("present")
+    };
+    assert_eq!(
+        at(|e| matches!(e, TraceEvent::Wrote { kind: WriteKind::Compact, .. })),
+        at(|e| matches!(e, TraceEvent::Collected { .. })),
+        "the same instant"
+    );
+}
+
+#[test]
+fn taking_back_an_uncollected_compaction_restores_what_it_retired() {
+    let mut s = squashers(84, Duration::from_secs(1));
+    record_and_squash(&mut s);
+    s.crash(A);
+    s.restart_truncated(A, 1);
+
+    let p = s.protocol(A).unwrap();
+    assert_eq!(p.replayed, vec![1, 2], "every amount is back");
+    assert_eq!(p.total, 3);
+    let st = s.storage(A).unwrap();
+    assert_eq!((st.writes(), st.compactions()), (4, 0), "the write count is unchanged");
+    assert_eq!(s.trace().writes_lost(), 0, "no acknowledged write was lost");
+    assert_eq!(s.trace().truncations_past_collection(), 0);
+    assert!(s.trace().events().iter().any(|e| matches!(
+        e,
+        TraceEvent::Recovered { lost: Lost::Last(t), .. } if t.compactions == 1 && !t.past_collection
+    )));
+}
+
+#[test]
+fn taking_back_a_collected_compaction_is_recorded_as_reaching_past_it() {
+    let mut s = squashers(85, Duration::ZERO);
+    record_and_squash(&mut s);
+    assert_eq!(s.held(A), 0, "collected before the crash");
+    s.crash(A);
+    s.restart_truncated(A, 1);
+
+    let p = s.protocol(A).unwrap();
+    assert!(p.replayed.is_empty(), "the amounts are gone");
+    assert_eq!(p.total, 3, "under a record saying they add to three: a state never held");
+    assert_eq!(s.trace().truncations_past_collection(), 1, "and the trace says so");
+}
+
+#[test]
+fn compactions_are_not_counted_as_writes_in_the_trace() {
+    let mut s = squashers(86, Duration::from_secs(1));
+    record_and_squash(&mut s);
+    assert_eq!(s.trace().writes(), 4);
+    assert_eq!(s.trace().compactions(), 1);
 }

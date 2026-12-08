@@ -4,7 +4,8 @@
 //! retention window, `requests` and `proposals` by `WINDOW` — and the ordered sequence is
 //! deliberately not, because it is the data rather than the bookkeeping. On disk: one appended
 //! record per applied entry, and one rewritten record holding the incarnation and the consensus
-//! core's own; the sequence grows with the run, and a snapshot is what would bound it.**
+//! core's own; the core's accepts are compacted away below its watermark, the applied entries are
+//! not, and a snapshot is what would bound them.**
 //!
 //! §4.2 is applied, and it is worth being clear which half. The section separates state that is
 //! *unnecessary* — the leader's and acceptor's, collected below a watermark once `f + 1` replicas
@@ -250,6 +251,14 @@
 //! path carries no write for the identifier, and a recovered replica cannot mint one a peer's
 //! duplicate filter has seen — which would drop its genuinely new append as a repeat. This is the
 //! audit's recurring bug, a durable filter keyed by a volatile counter, closed here.
+//!
+//! **The core compacts through this record.** Each watermark advance beneath is one compaction of
+//! this replica's store: the core's part of the record replaced, its accepts below the watermark
+//! retired, and every applied entry kept, since the core cannot name an entry that is not its own.
+//! A compaction is not a write this process announces, and losing one returns the core to the
+//! watermark and accepts it held before, which this layer's recovery reads exactly as it reads any
+//! other restart. The applied entries are this layer's and still grow with the run; bounding them is
+//! the snapshot, a later change.
 //!
 //! What this layer cannot bridge, it propagates: a storage scope ending raised by the core beneath
 //! — a member witnessed a write this process no longer has — is raised again as

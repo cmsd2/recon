@@ -13,7 +13,7 @@ use core::time::Duration;
 use rand::SeedableRng;
 use rand_chacha::ChaCha8Rng;
 use recon_core::{
-    Effect, Event, MemStore, NodeId, Position, SessionEvent, Time, TimerId, step_noting,
+    Effect, Event, MemStore, NodeId, Position, SessionEvent, Store, Time, TimerId, step_noting,
 };
 use recon_protocols::multi_paxos_replica::{
     Carried, Cmd, Command, Durable, Entry, Ind, MultiPaxosReplica, RequestId,
@@ -1222,7 +1222,11 @@ fn a_storage_scope_ending_is_propagated_and_stops_ordering() {
     let before = ordered_at(&s, A).len();
 
     s.crash(A);
-    s.restart_truncated(A, 2);
+    // Two acknowledged writes, counted back past any compactions on top of them: losing only a
+    // compaction is not a storage-scope ending, and is meant not to be detected as one.
+    let n = common::records_covering_writes(s.trace().events(), A, 2);
+    s.restart_truncated(A, n);
+    assert_eq!(s.trace().writes_lost(), 2, "the fault took acknowledged writes, before the check");
     s.deliver_session_events();
     settle(&mut s);
 
@@ -1262,6 +1266,98 @@ fn applying_an_entry_costs_one_appended_record_net_of_the_core() {
         FIVE.len() * entries as usize,
         "one applied record per replica per entry"
     );
+    // And on disk, where the core's compactions run beside them: every applied record is still
+    // readable, and every compaction is the core's, one per watermark advance it narrated.
+    for node in FIVE {
+        let st = s.storage(node).expect("written");
+        assert_eq!(applied_on_disk(&s, node), entries as usize, "{node}: every applied record");
+        let advances =
+            notes_at(&s, node).iter().filter(|n| matches!(n, Note::CollectedBelow { .. })).count();
+        assert_eq!(st.compactions() as usize, advances, "{node}: compactions are all the core's");
+    }
+    assert!(s.trace().compactions() > 0, "the core compacted, so the check above is not vacuous");
+}
+
+/// How many applied records `node`'s store returns: what a compaction beneath must never retire.
+fn applied_on_disk(s: &Sim<Replica>, node: NodeId) -> usize {
+    s.storage(node).map_or(0, |st| {
+        st.read_from(Position::START).iter().filter(|e| matches!(e, Entry::Applied { .. })).count()
+    })
+}
+
+// ------------------------------------------------- the core's compaction, passed through
+
+#[test]
+fn a_core_compaction_leaves_the_applied_sequence_whole() {
+    let mut s = sim_of(&FIVE, synchronous(66).collect_after(Duration::from_millis(100)));
+    for v in 0..6u32 {
+        s.command(E, Cmd::Append(v));
+    }
+    settle(&mut s);
+    assert!(s.trace().collections() > 0, "the core compacted and the driver collected");
+    for node in FIVE {
+        let wm = s.at(node).synod().collected_below();
+        assert!(wm > 1, "{node}'s watermark advanced past applied slots");
+        assert_eq!(applied_on_disk(&s, node), 6, "{node}: no applied record was retired");
+        let st = s.storage(node).unwrap();
+        assert!(
+            st.read_from(Position::START)
+                .iter()
+                .all(|e| !matches!(e, Entry::Synod(a) if a.slot < wm)),
+            "{node}: no accept below the watermark is readable"
+        );
+    }
+}
+
+#[test]
+fn a_replica_recovers_after_its_cores_compaction_is_lost() {
+    let mut s = sim_of(&FIVE, synchronous(67).collect_after(Duration::from_secs(5)));
+    for v in 0..3u32 {
+        s.command(E, Cmd::Append(v));
+    }
+    settle(&mut s);
+    // Then more work, and step until A's core compacts *past what A has applied*, and stop there:
+    // the compaction must be A's last record for taking back one record to take back exactly it,
+    // and it must retire accepts for taking it back to restore anything.
+    let compactions = |s: &Sim<Replica>| s.storage(A).map_or(0, |st| st.compactions());
+    let (c0, wm0) = (compactions(&s), s.at(A).synod().collected_below());
+    for v in 3..6u32 {
+        s.command(E, Cmd::Append(v));
+    }
+    while compactions(&s) == c0 {
+        assert!(s.step(), "the run ended before A's core compacted again");
+    }
+    assert!(s.at(A).synod().collected_below() > wm0, "the watermark moved past applied slots");
+    let last = s.trace().events().iter().rev().find_map(|e| match e {
+        recon_sim::TraceEvent::Wrote { node, kind, .. } if *node == A => Some(*kind),
+        _ => None,
+    });
+    assert_eq!(last, Some(recon_core::WriteKind::Compact), "the compaction is A's last record");
+    let before: Vec<u32> = s.at(A).entries().copied().collect();
+    assert!(!before.is_empty(), "A had ordered something to extend");
+    s.crash(A);
+
+    let rest: Vec<NodeId> = FIVE.iter().copied().filter(|n| *n != A).collect();
+    s.partition(&[&[A], &rest]);
+    s.run_for(DRAIN);
+    s.restart_truncated(A, 1);
+    assert_eq!(s.trace().writes_lost(), 0, "only the compaction was taken back");
+    assert_eq!(s.trace().truncations_past_collection(), 0);
+    let recovered: Vec<u32> = s.at(A).entries().copied().collect();
+    assert_eq!(recovered, before, "A's own disk gave back the sequence it served");
+    s.deliver_session_events();
+    s.heal();
+    s.deliver_session_events();
+    settle(&mut s);
+    assert!(!s.at(A).is_stopped(), "losing a compaction is not a storage-scope ending");
+
+    s.command(E, Cmd::Append(999));
+    settle(&mut s);
+    let held: Vec<u32> = s.at(A).entries().copied().collect();
+    assert!(is_prefix(&before, &held), "A extends what it served");
+    for node in FIVE {
+        assert!(ordered_at(&s, node).contains(&999), "{node} ordered the append after recovery");
+    }
 }
 
 mod common;

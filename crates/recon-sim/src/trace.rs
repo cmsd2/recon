@@ -4,7 +4,7 @@
 //! was sent, what arrived, what was lost, and what each protocol claimed to deliver, which is
 //! exactly the vocabulary the guarantees are written in.
 
-use recon_core::{NodeId, Protocol, Time, TimerId, WriteKind};
+use recon_core::{NodeId, Protocol, Time, TimerId, Truncated, WriteKind};
 
 /// Names one operation given to a process, so a caller can find in the trace the thing it just
 /// asked for.
@@ -136,6 +136,10 @@ pub enum TraceEvent<M, I, N, C> {
     /// itself a fault — [`Sim::restart_empty`](crate::Sim::restart_empty) or
     /// [`Sim::restart_truncated`](crate::Sim::restart_truncated) — and how much it took.
     Recovered { at: Time, node: NodeId, had_state: bool, lost: Lost },
+    /// The driver collected what one of a process's compactions retired: `entries` were removed
+    /// from its disk. Only ever a configured delay after the compaction, and only while the process
+    /// runs.
+    Collected { at: Time, node: NodeId, entries: u64 },
 }
 
 /// What a restart took from a process's storage, besides its volatile state.
@@ -150,9 +154,11 @@ pub enum Lost {
     /// The disk came back new. The process starts as if for the first time under an identity its
     /// peers may remember.
     Everything,
-    /// The last `n` acknowledged writes are gone and the store claims to be complete — a disk that
-    /// acknowledged what it had not kept.
-    Last(u64),
+    /// The last acknowledged records are gone and the store claims to be complete — a disk that
+    /// acknowledged what it had not kept. Writes and compactions are both records, and are counted
+    /// apart; [`Truncated::past_collection`] says whether a compaction taken back had already had
+    /// its retired entries collected, so that the state recovered is one the process never held.
+    Last(Truncated),
 }
 
 impl<M, I, N, C> TraceEvent<M, I, N, C> {
@@ -178,7 +184,8 @@ impl<M, I, N, C> TraceEvent<M, I, N, C> {
             | TraceEvent::Said { at, .. }
             | TraceEvent::Invoked { at, .. }
             | TraceEvent::NotInvoked { at, .. }
-            | TraceEvent::Recovered { at, .. } => *at,
+            | TraceEvent::Recovered { at, .. }
+            | TraceEvent::Collected { at, .. } => *at,
         }
     }
 }
@@ -373,9 +380,39 @@ impl<M, I, N, C> Trace<M, I, N, C> {
             .count()
     }
 
-    /// How many writes happened, of either kind.
+    /// How many writes happened, replacements and appends together. Compactions are not writes
+    /// in this sense, as they are not in [`recon_core::Store::writes`]; see [`Trace::compactions`].
     pub fn writes(&self) -> usize {
-        self.events.iter().filter(|e| matches!(e, TraceEvent::Wrote { .. })).count()
+        self.events
+            .iter()
+            .filter(|e| {
+                matches!(e, TraceEvent::Wrote { kind: WriteKind::Set | WriteKind::Append, .. })
+            })
+            .count()
+    }
+
+    /// How many compactions happened.
+    pub fn compactions(&self) -> usize {
+        self.events
+            .iter()
+            .filter(|e| matches!(e, TraceEvent::Wrote { kind: WriteKind::Compact, .. }))
+            .count()
+    }
+
+    /// How many collections removed something, over the run.
+    pub fn collections(&self) -> usize {
+        self.events.iter().filter(|e| matches!(e, TraceEvent::Collected { .. })).count()
+    }
+
+    /// How many truncated restarts took back a compaction whose retired entries had already been
+    /// collected: recoveries into a state the process never held.
+    pub fn truncations_past_collection(&self) -> usize {
+        self.events
+            .iter()
+            .filter(|e| {
+                matches!(e, TraceEvent::Recovered { lost: Lost::Last(t), .. } if t.past_collection)
+            })
+            .count()
     }
 
     /// How many times a process died inside a write.
@@ -386,14 +423,14 @@ impl<M, I, N, C> Trace<M, I, N, C> {
         self.events.iter().filter(|e| matches!(e, TraceEvent::DiedWriting { .. })).count()
     }
 
-    /// How many writes restarts took, over the run. Zero unless a test injected
+    /// How many writes restarts took, over the run, not counting compactions. Zero unless a test injected
     /// [`Sim::restart_truncated`](crate::Sim::restart_truncated); an empty restart is counted by
     /// [`Trace::empty_restarts`] instead, since a store that came back new lost a count nobody kept.
     pub fn writes_lost(&self) -> u64 {
         self.events
             .iter()
             .filter_map(|e| match e {
-                TraceEvent::Recovered { lost: Lost::Last(n), .. } => Some(*n),
+                TraceEvent::Recovered { lost: Lost::Last(t), .. } => Some(t.writes),
                 _ => None,
             })
             .sum()

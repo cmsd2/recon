@@ -194,6 +194,16 @@ Errors get `thiserror` types per layer. The string `"json decoding error"` shoul
   them and a crash lands in intervals. Only the metadata is scoped: a child that *appends* cannot be
   composed, and the signature enforces that rather than a comment. `Slot`'s documentation says what
   the sequence half would look like, and why it is not built.
+- **A compaction retires; it never collects.** `Store::compact` writes new metadata and hides the
+  entries it drops, which stay on disk until the driver collects them a configured delay later
+  (`Config::collect_after`). Disk firmware lies about what it has persisted, and can keep a
+  deletion while losing the record that made it safe; deleting in the same step turns that into a
+  state the process never held. Two obligations follow. A compaction holds only what is safe to
+  lose: the state before it must remain one the protocol recovers correctly from, so a promise, an
+  accept or a peer's storage count is a write, never part of a compaction. And a protocol that
+  compacts carries a test that takes the compaction back (`Sim::restart_truncated`) and recovers,
+  beside the same schedule with the delay at zero showing what deferral prevents. Compactions are
+  not counted in `Store::writes`, which is what §4.3's handshake announces.
 - **A timer is a handle, not a type.** `Cx::set_timer` returns a `TimerId` the driver issued, and
   the same handle comes back to `on_timer`. So a layer that registers no timer declares nothing
   about timers, and inserting a layer leaves the timers beneath it alone. The price is that the
