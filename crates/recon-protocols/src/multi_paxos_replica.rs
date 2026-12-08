@@ -1,11 +1,13 @@
-//! The Multi-Paxos replica: slots become positions in a log.
+//! The Multi-Paxos replica: slots become positions, and each decided command is applied to a state
+//! machine.
 //!
 //! **Status: implementation. Space: the bookkeeping is bounded — `decisions` and `performed` by a
-//! retention window, `requests` and `proposals` by `WINDOW` — and the ordered sequence is
-//! deliberately not, because it is the data rather than the bookkeeping. On disk: one appended
-//! record per applied entry, and one rewritten record holding the incarnation and the consensus
-//! core's own; the core's accepts are compacted away below its watermark, the applied entries are
-//! not, and a snapshot is what would bound them.**
+//! retention window, `requests` and `proposals` by `WINDOW` — and the application state is the
+//! machine's. A replica whose machine takes snapshots is bounded by its machine: in memory the
+//! machine's state, on disk its latest snapshot and at most the snapshot interval's worth of applied
+//! entries after it, plus the core's accepts above its watermark and whatever was retired within the
+//! collection delay. The default machine, [`Log`], is the ordered sequence, takes no snapshot, and
+//! grows with the run for that reason and no other.**
 //!
 //! §4.2 is applied, and it is worth being clear which half. The section separates state that is
 //! *unnecessary* — the leader's and acceptor's, collected below a watermark once `f + 1` replicas
@@ -30,10 +32,9 @@
 //! needs the client-retry deployment this port does not have — but it is the honest bound and it is
 //! in the specification.
 //!
-//! **The ordered sequence is exempt and is not collected.** A log grows with what is appended to
-//! it; that is the data, and a log that discarded its entries would not be one. What would bound it
-//! is a snapshot, which is outside the paper and is also the point past which a lagging replica
-//! can no longer be caught up — see the catch-up below.
+//! **The application state is the machine's, and the log machine is exempt.** A log grows with what
+//! is appended to it; that is the data, and a log that discarded its entries would not be one. Any
+//! other machine is bounded by snapshots — see the section on them below.
 //!
 //! # Source
 //!
@@ -136,25 +137,27 @@
 //!
 //! | Figure 1 | Here |
 //! |---|---|
-//! | `var state := initial_state` | the ordered sequence; there is no application state machine, because the port is a log |
+//! | `Replica(leaders, initial_state)`, `var state := initial_state` | the type parameter `M`: a [`StateMachine`], whose `Default` is `initial_state`; [`Log`] by default |
 //! | `slot_in`, `slot_out` | fields, counting slots |
 //! | `requests`, `proposals`, `decisions` | fields; `decisions` is append-only, as the page has it |
 //! | `function propose()` | `transfer` plus the send loop in `pump` |
 //! | the `isreconfig` branch in `propose()` | absent — reconfiguration is a later change; the `WINDOW` guard around it is kept |
-//! | `function perform()` | `perform`, minus `op(state)` and the client response |
+//! | `function perform()` | `perform`; `op(state)` is [`StateMachine::apply`] |
 //! | `case ⟨request, c⟩` | [`Cmd::Append`], the port's own |
 //! | `case ⟨decision, s, c⟩` | the child's [`crate::multi_paxos_synod::Ind::Decision`] |
 //! | `∀λ ∈ leaders : send(λ, ⟨propose, …⟩)` | a call into the child, per §4.4 |
-//! | `send(κ, ⟨response, cid, result⟩)` | absent, with `state` |
+//! | `send(κ, ⟨response, cid, result⟩)` | [`Ind::Ordered`]'s `out`, at every replica, with `from` naming `κ` |
 //!
 //! # Departures from the page
 //!
-//! - **`state` is a sequence, and there is no `op(state)`.** The port this satisfies is
-//!   [`crate::total_order_log::TotalOrderLog`]: a log, not a replicated state machine. `perform`
-//!   therefore appends the command to the sequence where the page applies it, and the client
-//!   response goes with the result it would have carried. What survives is the part R1–R4 are about
-//!   — that every replica applies the same commands in the same order — and the part that goes is
-//!   the application on top of it.
+//! - **Withdrawn: "`state` is a sequence, and there is no `op(state)`".** This module used to
+//!   replace Figure 1's application state with the ordered sequence, because the only port it
+//!   satisfied was a log. It now takes the application as a type parameter, as the page's
+//!   `Replica(leaders, initial_state)` does, and applies `op(state)` in `perform`. The log is the
+//!   default machine, so a replica named without one is the log it was, and only that replica
+//!   satisfies [`crate::total_order_log::TotalOrderLog`]; every replica satisfies
+//!   [`ReplicatedStateMachine`]. §4.2 had assumed the state all along: "replicas can learn
+//!   decisions, and the application state that results from those decisions, from one another".
 //!
 //! - **`∀λ ∈ leaders : send(λ, ⟨propose, s, c⟩)` is a call into the child.** §4.4: "each machine
 //!   that runs a replica also runs a leader… the replica can send a proposal for a particular slot
@@ -192,7 +195,8 @@
 //!   them is what was collected. §4.2's own remedy is that "replicas can learn decisions […] from
 //!   one another", so a replica whose proposal is refused as collected asks a peer, and the peer
 //!   answers from *its* `decisions` — the one place that still holds them. A replica further behind
-//!   than [`RETAIN`] cannot be caught up, because nobody holds those decisions any more.
+//!   than [`RETAIN`] used to be stranded there, because nobody holds those decisions any more; it
+//!   is now answered with a snapshot instead — see below.
 //!
 //! - **The fourth liveness violation, and its fix.** Liu, Y.A., Chand, S. and Stoller, S.D. (2019)
 //!   'Moderately Complex Paxos Made Simple', PPDP '19, is the cross-check this module's source is
@@ -257,24 +261,69 @@
 //! retired, and every applied entry kept, since the core cannot name an entry that is not its own.
 //! A compaction is not a write this process announces, and losing one returns the core to the
 //! watermark and accepts it held before, which this layer's recovery reads exactly as it reads any
-//! other restart. The applied entries are this layer's and still grow with the run; bounding them is
-//! the snapshot, a later change.
+//! other restart. The applied entries are this layer's, and are bounded by its own snapshots.
 //!
 //! What this layer cannot bridge, it propagates: a storage scope ending raised by the core beneath
 //! — a member witnessed a write this process no longer has — is raised again as
-//! [`Ind::StorageScopeEnded`], and this replica orders nothing further. A gap larger than any peer
-//! retains is the snapshot case, outside the paper and named as a later change.
+//! [`Ind::StorageScopeEnded`], and this replica applies nothing further. A gap larger than any peer
+//! retains is closed by installing a peer's snapshot.
+//!
+//! # Snapshots: §4.2's application state, written down and sent
+//!
+//! The source names the state that moves between replicas and leaves its form open. Here it is a
+//! [`Snapshot`]: the slot it covers, the position count (positions and slots differ by the commands
+//! decided twice), the machine's [`StateMachine::Snapshot`], and the decisions for the [`RETAIN`]
+//! slots below it — the duplicate filter, without which a command decided again just above the
+//! snapshot would be applied twice by a replica that never saw it applied the first time.
+//!
+//! **Taken, as a compaction.** A replica whose machine takes snapshots
+//! ([`StateMachine::SNAPSHOTS`]) records one every [`SNAPSHOT_EVERY`] applied entries and retires the
+//! applied entries it covers, in one compaction that changes nothing in the record but the snapshot.
+//! Losing it leaves the previous snapshot and the entries after it — a state this replica held — so
+//! it is safe to lose, which is the obligation a compaction carries. [`Log`] takes none: its
+//! snapshot is the whole sequence, so taking one would rewrite everything and bound nothing.
+//!
+//! **Installed, as a write.** A replica asked for decisions from below everything it still holds
+//! answers with a snapshot of its *current* state, carried by the core beneath as cargo it does not
+//! read, then the decisions above it. The replica that receives it writes it into its record as an
+//! acknowledged write, *then* retires its own applied entries below it by compaction. The install
+//! is a write and not a compaction because the periodic report of how far this replica has applied
+//! will reveal the jump: leaders counting it among the `f + 1` that hold a slot must be able to rely
+//! on that after a restart. Losing the retiring compaction is harmless, since recovery skips applied
+//! entries below the snapshot. A snapshot at or below how far this replica has applied is ignored.
+//!
+//! **What the layer above is told.** A log replica replays an `Ordered` for every position the
+//! snapshot covered, from the commands it holds, so a reader of the log port still sees every
+//! position. Any other replica raises [`Ind::Installed`] naming the first position after it: the
+//! positions it covered arrive as state, and continuing silently from a later position would absorb
+//! the end of the guarantee that every position is reported.
+//!
+//! **One more weakening, in the same scope as the duplicate filter.** A proposal of this replica's
+//! still outstanding for a slot below an installed snapshot was decided one way or the other, and
+//! this replica will never hear which. If its command is in the snapshot's duplicate filter it is
+//! done; otherwise it is put back and proposed again, as Figure 1 puts back a displaced command. A
+//! command applied more than [`RETAIN`] slots below the snapshot is not in the filter and would be
+//! applied a second time — the retention window's existing scope, extended to this path, and stated
+//! here rather than discovered.
+//!
+//! **Its size is stated, not bounded.** A snapshot is one message. For a bounded machine that is
+//! small; for [`Log`] it is the whole sequence, sent only to a replica that fell past the retention
+//! window. Measuring it is R3 in `docs/roadmap.md`, and limiting it R7.
 
+use core::fmt::Debug;
 use core::time::Duration;
 use recon_core::{
     Child, NodeId, Position, ProtoCx, Protocol, SeqSlot, Slot as MetaSlot, Time, TimerId, slot,
 };
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use crate::Timing;
 use crate::link::{Boundary, VolatileLink};
 use crate::multi_paxos_synod::{self as synod, Accepted, MultiPaxosSynod, Slot, SynodMsg};
+use crate::replicated_state_machine::{
+    Installed, Log, ReplicatedStateMachine, RsmInd, StateMachine,
+};
 use crate::session_link::SessionLink;
 use crate::total_order_log::{LogInd, TotalOrderLog};
 
@@ -290,6 +339,13 @@ pub const RETAIN: Slot = 64;
 /// Large enough that several commanders run at once, which is what makes out-of-order decisions
 /// ordinary rather than incidental, and small enough that a stalled slot is visibly a stall.
 pub const WINDOW: Slot = 8;
+
+/// How many entries a replica whose machine takes snapshots applies between them, by default.
+///
+/// Half of [`RETAIN`]. The interval bounds the applied entries on disk; it does not constrain
+/// catch-up, because a replica answers a laggard with a snapshot of its *current* state rather than
+/// its last one taken.
+pub const SNAPSHOT_EVERY: u64 = 32;
 
 /// The source's `c = ⟨κ, cid, op⟩`: who asked, which request of theirs it is, and what it says.
 ///
@@ -310,7 +366,7 @@ pub struct Command<V> {
     pub from: NodeId,
     /// `cid` — which request of that process's this is, across its restarts.
     pub cid: RequestId,
-    /// `op` — what the command says. A value rather than an operation; see the departures.
+    /// `op` — what the command says, applied to the state machine.
     pub value: V,
 }
 
@@ -323,15 +379,42 @@ pub struct RequestId {
     pub seq: u64,
 }
 
-/// This replica's rewritten record — §4.3: its incarnation, and the consensus core's record as a
-/// named part of it.
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
-pub struct Durable {
+/// The application state at a slot, with what a replica needs to carry on from it.
+///
+/// `slot` is the first slot it does not cover and `positions` the first position, which differ by
+/// the commands decided more than once. `dedup` is the decisions for the [`RETAIN`] slots below
+/// `slot`: without it a command decided again just above the snapshot would be applied twice by a
+/// replica that installed this and never saw the first application.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Snapshot<V, S> {
+    pub slot: Slot,
+    pub positions: u64,
+    pub state: S,
+    pub dedup: Vec<(Slot, Command<V>)>,
+}
+
+/// What a replica over machine `M` ships to a laggard.
+pub type Cargo<V, M> = Snapshot<V, <M as StateMachine<V>>::Snapshot>;
+
+/// This replica's rewritten record — §4.3: its incarnation, the consensus core's record as a named
+/// part of it, and the latest snapshot it took or installed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Durable<V, S> {
     /// Written once per recovery, so that a request identifier is never minted twice.
     pub incarnation: u64,
     /// The core's slot. Written by the core, through [`synod_slot`], and carried across untouched
     /// when this layer writes its own part.
     pub synod: Option<synod::Durable>,
+    /// The application state as of the last snapshot. Taken ones arrive by compaction; installed
+    /// ones by an acknowledged write, because the report of how far this replica has applied
+    /// reveals them.
+    pub snapshot: Option<Snapshot<V, S>>,
+}
+
+impl<V, S> Default for Durable<V, S> {
+    fn default() -> Self {
+        Durable { incarnation: 0, synod: None, snapshot: None }
+    }
 }
 
 /// One record in the durable sequence: an entry this replica applied, or an accept the core
@@ -345,8 +428,8 @@ pub enum Entry<V> {
 }
 
 /// Where the core's rewritten record sits inside this one.
-pub fn synod_slot() -> MetaSlot<Durable, synod::Durable> {
-    slot!(Durable, synod)
+pub fn synod_slot<V: Clone, S: Clone>() -> MetaSlot<Durable<V, S>, synod::Durable> {
+    slot!(Durable<V, S>, synod)
 }
 
 fn project_synod<V>(entry: &Entry<V>) -> Option<&Accepted<Command<V>>> {
@@ -361,29 +444,34 @@ pub fn synod_entries<V>() -> SeqSlot<Entry<V>, Accepted<Command<V>>> {
     SeqSlot { wrap: Entry::Synod, project: project_synod }
 }
 
-/// What the Synod protocol beneath carries for this layer.
-pub type Carried<V> = SynodMsg<Command<V>>;
+/// What the Synod protocol beneath carries for this layer: commands, and this layer's snapshots as
+/// cargo it does not read.
+pub type Carried<V, M = Log<V>> = SynodMsg<Command<V>, Cargo<V, M>>;
 
 /// The consensus this layer runs over. A type alias rather than a parameter: the replica is the
 /// half of Multi-Paxos that Figure 1 describes, and the other half is what it is.
-pub type Synod<V, L> = MultiPaxosSynod<Command<V>, L>;
+pub type Synod<V, M, L> = MultiPaxosSynod<Command<V>, Cargo<V, M>, L>;
 
 /// Requests from the layer above.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Cmd<V> {
-    /// `case ⟨request, c⟩` — append `value` to the log.
+pub enum Cmd<V, R = Position> {
+    /// `case ⟨request, c⟩` — submit `value` to be applied everywhere.
     Append(V),
-    /// Read the ordered sequence from `from` onwards. The page has no such request; see the port's
-    /// own documentation for why it exists and what it does not promise.
-    Read { from: Position },
+    /// Read the ordered sequence from `from` onwards. The page has no such request; see the log
+    /// port's documentation. `R` is the machine's [`StateMachine::ReadFrom`], uninhabited for a
+    /// machine that is not a log, so a read of one cannot be constructed.
+    Read { from: R },
 }
 
 /// Indications to the layer above.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Ind<V> {
-    /// A command took its place in the agreed sequence — the page's `op(state)`, in the vocabulary
-    /// of a log.
-    Ordered { position: Position, from: NodeId, value: V },
+pub enum Ind<V, O = (), I = crate::replicated_state_machine::NoInstall> {
+    /// A command took its place in the agreed sequence and was applied, returning `out` — the page's
+    /// `op(state)` and the `⟨response, cid, result⟩` it sends `κ`.
+    Ordered { position: Position, from: NodeId, value: V, out: O },
+    /// A peer's snapshot replaced every position below `through`, and this is what the machine
+    /// reports of it. Uninhabited for the log machine, which replays `Ordered` instead.
+    Installed { through: Position, install: I },
     /// The answer to a [`Cmd::Read`].
     Contents { from: Position, entries: Vec<V> },
     /// The scope with `peer` ended at `epoch`, as the Synod protocol beneath reported it.
@@ -397,11 +485,17 @@ pub enum Ind<V> {
     StorageScopeEnded { peer: NodeId },
 }
 
-/// A totally ordered log, built on Multi-Paxos: one consensus per slot, under a stable leader that
-/// keeps phase one across all of them.
+/// A replica's indication over machine `M`.
+pub type IndOf<V, M> = Ind<V, <M as StateMachine<V>>::Out, <M as StateMachine<V>>::Install>;
+
+/// A replicated state machine built on Multi-Paxos: one consensus per slot, under a stable leader
+/// that keeps phase one across all of them, applying each decided command to `M`.
 #[derive(Debug)]
-pub struct MultiPaxosReplica<V: Clone + Ord, L: VolatileLink<Carried<V>> = SessionLink<Carried<V>>>
-{
+pub struct MultiPaxosReplica<
+    V: Clone + Ord + Debug + Serialize + DeserializeOwned,
+    M: StateMachine<V> = Log<V>,
+    L: VolatileLink<Carried<V, M>> = SessionLink<Carried<V, M>>,
+> {
     me: NodeId,
     /// `slot_in` — the next slot this replica will propose for.
     slot_in: Slot,
@@ -412,15 +506,19 @@ pub struct MultiPaxosReplica<V: Clone + Ord, L: VolatileLink<Carried<V>> = Sessi
     requests: VecDeque<Command<V>>,
     /// `proposals` — given a slot and not yet applied.
     proposals: BTreeMap<Slot, Command<V>>,
-    /// `decisions` — **append-only**. A slot's command never changes, because R1 says there is only
-    /// one, and an entry is never removed, because R2 reads `decisions` for every slot below
-    /// `slot_out` and R3 for the whole sequence. §4.2's watermark is what may remove one, and it is
-    /// a later change.
+    /// `decisions` — a slot's command never changes, because R1 says there is only one. Bounded by
+    /// the retention window below `slot_out`; see `forget_below`.
     decisions: BTreeMap<Slot, Command<V>>,
-    /// `state`, as a log: the commands applied, in the order they were applied.
-    sequence: Vec<Command<V>>,
-    /// `{decisions[s] : s < slot_out}`, indexed. See the departures.
+    /// `state` — Figure 1's application, which every replica drives through the same commands.
+    machine: M,
+    /// How many commands have been applied, here or within a snapshot: the next [`Position`].
+    positions: u64,
+    /// `{decisions[s] : s < slot_out}` within the retention window, indexed. See the departures.
     performed: BTreeSet<Command<V>>,
+    /// Entries applied since the last snapshot this replica took or installed.
+    since_snapshot: u64,
+    /// How many entries to apply between snapshots, for a machine that takes them.
+    snapshot_every: u64,
     /// `cid`'s durable half, written once per recovery — see [`RequestId`].
     incarnation: u64,
     /// `cid`'s volatile half, within the incarnation.
@@ -431,7 +529,7 @@ pub struct MultiPaxosReplica<V: Clone + Ord, L: VolatileLink<Carried<V>> = Sessi
     /// and still asking a peer for what was decided meanwhile.
     catching_up: bool,
     /// The core beneath reported that a member witnessed a write this process no longer has. This
-    /// replica orders nothing further.
+    /// replica applies nothing further.
     stopped: bool,
 
     // ---- the fourth liveness violation ----
@@ -457,10 +555,14 @@ pub struct MultiPaxosReplica<V: Clone + Ord, L: VolatileLink<Carried<V>> = Sessi
     /// The sweep's handle. Compared before acting, because an expiry is offered to every layer.
     tick: Option<TimerId>,
 
-    synod: Child<Synod<V, L>>,
+    synod: Child<Synod<V, M, L>>,
 }
 
-impl<V: Clone + Ord> MultiPaxosReplica<V> {
+impl<V, M> MultiPaxosReplica<V, M>
+where
+    V: Clone + Ord + Debug + Serialize + DeserializeOwned,
+    M: StateMachine<V>,
+{
     /// A replica among `peers`, over the session link the Synod protocol defaults to.
     ///
     /// The re-proposal threshold is derived rather than passed: it must exceed the time a decision
@@ -476,8 +578,11 @@ impl<V: Clone + Ord> MultiPaxosReplica<V> {
             requests: VecDeque::new(),
             proposals: BTreeMap::new(),
             decisions: BTreeMap::new(),
-            sequence: Vec::new(),
+            machine: M::default(),
+            positions: 0,
             performed: BTreeSet::new(),
+            since_snapshot: 0,
+            snapshot_every: SNAPSHOT_EVERY,
             incarnation: 0,
             seq: 0,
             window: WINDOW,
@@ -511,21 +616,42 @@ impl<V: Clone + Ord> MultiPaxosReplica<V> {
         self.retain = retain;
         self
     }
+
+    /// How many entries to apply between snapshots. Ignored for a machine that takes none.
+    pub fn with_snapshot_every(mut self, every: u64) -> Self {
+        self.snapshot_every = every.max(1);
+        self
+    }
 }
 
-impl<V: Clone + Ord, L: VolatileLink<Carried<V>>> MultiPaxosReplica<V, L> {
+impl<V: Clone + Ord + Debug + Serialize + DeserializeOwned, L: VolatileLink<Carried<V>>>
+    MultiPaxosReplica<V, Log<V>, L>
+{
     /// The ordered sequence as this process holds it.
     pub fn entries(&self) -> impl Iterator<Item = &V> {
-        self.sequence.iter().map(|c| &c.value)
+        self.machine.entries().iter().map(|(_, v)| v)
+    }
+}
+
+impl<V, M, L> MultiPaxosReplica<V, M, L>
+where
+    V: Clone + Ord + Debug + Serialize + DeserializeOwned,
+    M: StateMachine<V>,
+    L: VolatileLink<Carried<V, M>>,
+{
+    /// The application state as this process holds it.
+    pub fn machine(&self) -> &M {
+        &self.machine
     }
 
-    /// How many commands this process has applied — the next [`Position`], as a count.
+    /// How many commands this process has applied, here or within a snapshot — the next
+    /// [`Position`], as a count.
     pub fn len(&self) -> usize {
-        self.sequence.len()
+        self.positions as usize
     }
 
     pub fn is_empty(&self) -> bool {
-        self.sequence.is_empty()
+        self.positions == 0
     }
 
     /// `slot_out`: the next slot to apply. Diverges from [`MultiPaxosReplica::len`] by exactly the
@@ -555,13 +681,12 @@ impl<V: Clone + Ord, L: VolatileLink<Carried<V>>> MultiPaxosReplica<V, L> {
         self.proposals.keys().copied()
     }
 
-    /// How many decisions this replica holds. Grows with commands handled, and is never collected —
-    /// the measurement `docs/bounded-space.md` wants of a transcription.
+    /// How many decisions this replica holds — bounded by the retention window.
     pub fn decisions_held(&self) -> usize {
         self.decisions.len()
     }
 
-    /// The command decided for `slot`, if this replica has heard.
+    /// The command decided for `slot`, if this replica has heard and still holds it.
     pub fn decision(&self, slot: Slot) -> Option<&Command<V>> {
         self.decisions.get(&slot)
     }
@@ -572,7 +697,7 @@ impl<V: Clone + Ord, L: VolatileLink<Carried<V>>> MultiPaxosReplica<V, L> {
     }
 
     /// The Synod protocol beneath, for a test that asks who leads.
-    pub fn synod(&self) -> &Synod<V, L> {
+    pub fn synod(&self) -> &Synod<V, M, L> {
         &self.synod
     }
 
@@ -625,7 +750,7 @@ impl<V: Clone + Ord, L: VolatileLink<Carried<V>>> MultiPaxosReplica<V, L> {
         out
     }
 
-    /// `function perform(⟨κ, cid, op⟩)`, minus `op(state)` and the client response.
+    /// `function perform(⟨κ, cid, op⟩)`, in full.
     ///
     /// ```text
     /// if (∃s : s < slot_out ∧ ⟨s, ⟨κ, cid, op⟩⟩ ∈ decisions) ∨ isreconfig(op) then
@@ -639,25 +764,149 @@ impl<V: Clone + Ord, L: VolatileLink<Carried<V>>> MultiPaxosReplica<V, L> {
     /// end if
     /// ```
     ///
-    /// The already-decided arm is what makes a position not a slot: the slot passes, the sequence
-    /// does not grow. `isreconfig` is absent with reconfiguration.
+    /// The already-decided arm is what makes a position not a slot: the slot passes, the machine is
+    /// not touched. `isreconfig` is absent with reconfiguration.
     fn perform(&mut self, command: Command<V>, cx: &mut ProtoCx<'_, Self>) {
         if self.performed.contains(&command) {
             self.slot_out += 1;
             return;
         }
-        let position = Position(self.sequence.len() as u64);
-        let Command { from, value, .. } = command.clone();
+        let position = Position(self.positions);
         // §4.3: the entry is durable before the indication that reveals it. In the handler's own
-        // text, and one appended record — the sequence is the data, and a rewrite of it per entry
-        // would be the `O(n²)` the store's own documentation warns of.
+        // text, and one appended record — a rewrite of the state per entry would be the `O(n²)` the
+        // store's own documentation warns of.
         cx.storage().append(Entry::Applied { slot: self.slot_out, command: command.clone() });
-        self.sequence.push(command.clone());
-        self.performed.insert(command);
+        let out = self.machine.apply(command.from, &command.value);
+        self.positions += 1;
+        self.performed.insert(command.clone());
         // The page updates `state` and `slot_out` atomically and only then answers. Here the
-        // indication is what reveals the entry, so the sequence and `slot_out` both move first.
+        // indication is what reveals the entry, so the machine and `slot_out` both move first.
         self.slot_out += 1;
-        cx.indicate(Ind::Ordered { position, from, value });
+        self.since_snapshot += 1;
+        let Command { from, value, .. } = command;
+        cx.indicate(Ind::Ordered { position, from, value, out });
+        if M::SNAPSHOTS && self.since_snapshot >= self.snapshot_every {
+            self.take_snapshot(cx);
+        }
+    }
+
+    /// The decisions for the retention window below `slot_out`: what a snapshot carries so that a
+    /// replica installing it skips a command decided again just above it.
+    fn dedup(&self) -> Vec<(Slot, Command<V>)> {
+        let from = self.slot_out.saturating_sub(self.retain);
+        self.decisions.range(from..self.slot_out).map(|(s, c)| (*s, c.clone())).collect()
+    }
+
+    fn current_snapshot(&self) -> Cargo<V, M> {
+        Snapshot {
+            slot: self.slot_out,
+            positions: self.positions,
+            state: self.machine.snapshot(),
+            dedup: self.dedup(),
+        }
+    }
+
+    /// Take a snapshot, as a **compaction**: the record gains it, and every applied entry it covers
+    /// is retired. The rest of the record — the core's part included — is carried across *as last
+    /// written*, so that losing the compaction loses the snapshot and nothing else, and leaves the
+    /// previous snapshot and the entries after it: a state this replica held.
+    fn take_snapshot(&mut self, cx: &mut ProtoCx<'_, Self>) {
+        let snapshot = self.current_snapshot();
+        let covers = snapshot.slot;
+        let record =
+            Durable { snapshot: Some(snapshot), ..cx.storage().get().cloned().unwrap_or_default() };
+        cx.storage().compact(record, &|e: &Entry<V>| match e {
+            Entry::Applied { slot, .. } => *slot >= covers,
+            Entry::Synod(_) => true,
+        });
+        self.since_snapshot = 0;
+    }
+
+    /// Install a peer's snapshot — §4.2's "the application state that results from those decisions",
+    /// learned from another replica.
+    ///
+    /// **A write, not a compaction.** The periodic report of how far this replica has applied will
+    /// reveal the jump, and leaders that count this replica among the `f + 1` holding a slot must be
+    /// able to rely on it after a restart. So the snapshot is written before anything reveals it; the
+    /// applied entries it makes redundant are then retired by a compaction, whose loss recovery
+    /// tolerates by skipping entries below the snapshot.
+    fn install(&mut self, from: NodeId, snapshot: Cargo<V, M>, cx: &mut ProtoCx<'_, Self>) {
+        if self.stopped {
+            return;
+        }
+        if snapshot.slot <= self.slot_out {
+            cx.note(crate::Note::SnapshotIgnored { slot: snapshot.slot });
+            return;
+        }
+        let _ = from;
+        let covers = snapshot.slot;
+        let record = Durable {
+            snapshot: Some(snapshot.clone()),
+            ..cx.storage().get().cloned().unwrap_or_default()
+        };
+        cx.storage().set(record.clone());
+
+        let reported = self.positions;
+        let Snapshot { slot, positions, state, dedup } = snapshot;
+        let installed = self.machine.install(state, reported);
+        self.positions = positions;
+        self.slot_out = slot;
+        self.slot_in = self.slot_in.max(slot);
+        self.since_snapshot = 0;
+        self.decisions.retain(|s, _| *s >= slot);
+        self.performed.clear();
+        for (s, command) in dedup {
+            self.performed.insert(command.clone());
+            self.decisions.insert(s, command);
+        }
+        // Proposals below the snapshot have their slots decided, and this replica will never hear
+        // which way. One whose command the snapshot applied is done; any other was displaced, and
+        // goes back — Figure 1's `requests := requests ∪ {c''}` — or it would be lost in silence.
+        let below: Vec<Slot> = self.proposals.range(..slot).map(|(s, _)| *s).collect();
+        for s in below {
+            let command = self.proposals.remove(&s).expect("listed");
+            self.proposed_at.remove(&s);
+            if !self.performed.contains(&command) {
+                cx.note(crate::Note::ProposalDisplaced { slot: s });
+                self.requests.push_back(command);
+            }
+        }
+        cx.storage().compact(record, &|e: &Entry<V>| match e {
+            Entry::Applied { slot, .. } => *slot >= covers,
+            Entry::Synod(_) => true,
+        });
+
+        match installed {
+            Installed::Replay(entries) => {
+                for (i, (from, value, out)) in entries.into_iter().enumerate() {
+                    let position = Position(reported + i as u64);
+                    cx.indicate(Ind::Ordered { position, from, value, out });
+                }
+            }
+            Installed::Report(install) => {
+                cx.indicate(Ind::Installed { through: Position(positions), install });
+            }
+        }
+        // Whatever was decided above the snapshot and is already held drains now.
+        self.drain(cx);
+    }
+
+    /// The drain loop of `case ⟨decision, s, c⟩`: apply every decided slot from `slot_out` on.
+    fn drain(&mut self, cx: &mut ProtoCx<'_, Self>) {
+        while let Some(decided) = self.decisions.get(&self.slot_out).cloned() {
+            if let Some(mine) = self.proposals.remove(&self.slot_out) {
+                self.proposed_at.remove(&self.slot_out);
+                if mine != decided {
+                    // Somebody else's command took the slot. Ours goes back and is proposed again
+                    // at a later one — nothing at all reaches the trace from this decision, and a
+                    // replica that dropped it instead would lose an append silently.
+                    cx.note(crate::Note::ProposalDisplaced { slot: self.slot_out });
+                    self.requests.push_back(mine);
+                }
+            }
+            self.perform(decided, cx);
+        }
+        self.forget_below();
     }
 
     /// `case ⟨decision, s, c⟩`, in full.
@@ -678,7 +927,9 @@ impl<V: Clone + Ord, L: VolatileLink<Carried<V>>> MultiPaxosReplica<V, L> {
     /// The `while` is why a decision arriving out of order is held rather than dropped: slot 4
     /// deciding before slot 3 leaves `slot_out` at 3, and slot 3's decision then drains both.
     fn decided(&mut self, slot: Slot, command: Command<V>, cx: &mut ProtoCx<'_, Self>) {
-        if self.stopped {
+        if self.stopped || slot < self.slot_out {
+            // Below `slot_out` is applied, here or in a snapshot; holding it again would only
+            // re-grow what the retention window bounds.
             return;
         }
         // `decisions := decisions ∪ {⟨s, c⟩}` — a union, so a repeat writes nothing. The child
@@ -686,20 +937,7 @@ impl<V: Clone + Ord, L: VolatileLink<Carried<V>>> MultiPaxosReplica<V, L> {
         // re-proposal for a decided one deliberately; R1 makes both the same command.
         self.decisions.entry(slot).or_insert(command);
         self.proposed_at.remove(&slot);
-        while let Some(decided) = self.decisions.get(&self.slot_out).cloned() {
-            if let Some(mine) = self.proposals.remove(&self.slot_out) {
-                self.proposed_at.remove(&self.slot_out);
-                if mine != decided {
-                    // Somebody else's command took the slot. Ours goes back and is proposed again
-                    // at a later one — nothing at all reaches the trace from this decision, and a
-                    // replica that dropped it instead would lose an append silently.
-                    cx.note(crate::Note::ProposalDisplaced { slot: self.slot_out });
-                    self.requests.push_back(mine);
-                }
-            }
-            self.perform(decided, cx);
-        }
-        self.forget_below();
+        self.drain(cx);
     }
 
     /// Liu et al.'s fourth violation, swept: anything outstanding past the threshold is proposed
@@ -780,6 +1018,38 @@ impl<V: Clone + Ord, L: VolatileLink<Carried<V>>> MultiPaxosReplica<V, L> {
         }
     }
 
+    /// Answer a peer that has fallen behind: the decisions still held from `from_slot` on, or — if
+    /// it asks from below everything held — a snapshot of the current state and the decisions above
+    /// it.
+    ///
+    /// Bounded by the retention window rather than by the proposal window: a capped answer leaves
+    /// the asker behind with nothing to ask again *with*, because it asks only when a proposal of
+    /// its own is refused and it has no proposal for a slot somebody else filled. Measured — a
+    /// `WINDOW`-sized answer left the asker one entry short for ever.
+    fn answer_catch_up(
+        &mut self,
+        peer: NodeId,
+        from_slot: Slot,
+        extra: &mut Vec<synod::Cmd<Command<V>, Cargo<V, M>>>,
+    ) {
+        let held_from = self.decisions.keys().next().copied().unwrap_or(self.slot_out);
+        let mut teach_from = from_slot;
+        if from_slot < held_from && from_slot < self.slot_out {
+            // Nobody holds those decisions any more — this is where the stranded replica used to stay
+            // stranded. §4.2's other half: the application state, from one replica to another.
+            extra.push(synod::Cmd::Ship { to: peer, cargo: self.current_snapshot() });
+            teach_from = self.slot_out;
+        }
+        let teach: Vec<(Slot, Command<V>)> = self
+            .decisions
+            .range(teach_from..)
+            .map(|(slot, command)| (*slot, command.clone()))
+            .collect();
+        for (slot, command) in teach {
+            extra.push(synod::Cmd::Teach { to: peer, slot, command });
+        }
+    }
+
     /// Run `f` against the child, then handle everything that falls out of it — including the
     /// proposals this replica makes in response, which go back into the same child.
     ///
@@ -789,9 +1059,9 @@ impl<V: Clone + Ord, L: VolatileLink<Carried<V>>> MultiPaxosReplica<V, L> {
     /// today it cannot — a decision needs a round trip — and this survives the day it can.
     fn pump(
         &mut self,
-        mut pending: Vec<synod::Ind<Command<V>>>,
+        mut pending: Vec<synod::Ind<Command<V>, Cargo<V, M>>>,
         cx: &mut ProtoCx<'_, Self>,
-        mut extra: Vec<synod::Cmd<Command<V>>>,
+        mut extra: Vec<synod::Cmd<Command<V>, Cargo<V, M>>>,
     ) {
         loop {
             for ind in pending.drain(..) {
@@ -805,27 +1075,11 @@ impl<V: Clone + Ord, L: VolatileLink<Carried<V>>> MultiPaxosReplica<V, L> {
                     }
                     // The other side of it. What this replica still holds is what the asker needs,
                     // and it is the only place left that holds it.
-                    // Everything this replica still holds from that slot on, in one answer.
-                    //
-                    // Bounded by the retention window rather than by the proposal window: a
-                    // capped answer leaves the asker behind with nothing to ask again *with*,
-                    // because it asks only when a proposal of its own is refused and it has no
-                    // proposal for a slot somebody else filled. Measured — a `WINDOW`-sized answer
-                    // left the asker one entry short for ever.
-                    //
-                    // **A replica more than the retention window behind cannot be caught up**, and
-                    // nothing here can change that: nobody holds those decisions any more. That is
-                    // where a real deployment takes a snapshot, which is outside the paper.
                     synod::Ind::CatchUpWanted { peer, from_slot } => {
-                        let teach: Vec<(Slot, Command<V>)> = self
-                            .decisions
-                            .range(from_slot..)
-                            .map(|(slot, command)| (*slot, command.clone()))
-                            .collect();
-                        for (slot, command) in teach {
-                            extra.push(synod::Cmd::Teach { to: peer, slot, command });
-                        }
+                        self.answer_catch_up(peer, from_slot, &mut extra);
                     }
+                    // A peer's application state, carried unread by the core beneath.
+                    synod::Ind::Cargo { from, cargo } => self.install(from, cargo, cx),
                     // The child bridges no session ending and neither does this layer: its
                     // redundancy is the other processes, which a session ending does not restore.
                     synod::Ind::SessionEnded { peer, epoch } => {
@@ -835,8 +1089,8 @@ impl<V: Clone + Ord, L: VolatileLink<Carried<V>>> MultiPaxosReplica<V, L> {
                         cx.indicate(Ind::SessionEstablished { peer, epoch });
                     }
                     // §4.3: every member answered, none contradicted. Now ask for what was decided
-                    // while this process was down — its own sequence says how far it got, and a
-                    // peer's `decisions` is the one place the rest still is.
+                    // while this process was down — its own record says how far it got, and a
+                    // peer is the one place the rest still is.
                     synod::Ind::Recovered => {
                         self.catching_up = true;
                         extra.push(synod::Cmd::CatchUp { from_slot: self.slot_out });
@@ -849,9 +1103,9 @@ impl<V: Clone + Ord, L: VolatileLink<Carried<V>>> MultiPaxosReplica<V, L> {
                             self.catching_up = false;
                         }
                     }
-                    // Propagated, never absorbed. If it is this process, it orders nothing further:
-                    // a sequence served under an identity whose storage lied is one nobody should
-                    // read from again.
+                    // Propagated, never absorbed. If it is this process, it applies nothing further:
+                    // state served under an identity whose storage lied is state nobody should read
+                    // from again.
                     synod::Ind::StorageScopeEnded { peer } => {
                         if peer == self.me {
                             self.stopped = true;
@@ -865,7 +1119,7 @@ impl<V: Clone + Ord, L: VolatileLink<Carried<V>>> MultiPaxosReplica<V, L> {
             }
             // `propose();`
             let now = cx.now();
-            let mut outgoing: Vec<synod::Cmd<Command<V>>> = self
+            let mut outgoing: Vec<synod::Cmd<Command<V>, Cargo<V, M>>> = self
                 .transfer(now, cx)
                 .into_iter()
                 .map(|(slot, command)| synod::Cmd::Propose { slot, command })
@@ -892,12 +1146,12 @@ impl<V: Clone + Ord, L: VolatileLink<Carried<V>>> MultiPaxosReplica<V, L> {
         self.synod.reclaim(pending);
     }
 
-    /// The composition, in the transforming form: a slot decision becomes a position in a sequence,
-    /// so the child's indications come back for this layer to handle rather than passing through.
+    /// The composition, in the transforming form: a slot decision becomes a command applied, so the
+    /// child's indications come back for this layer to handle rather than passing through.
     fn through_synod(
         &mut self,
         cx: &mut ProtoCx<'_, Self>,
-        f: impl FnOnce(&mut Synod<V, L>, &mut ProtoCx<'_, Synod<V, L>>),
+        f: impl FnOnce(&mut Synod<V, M, L>, &mut ProtoCx<'_, Synod<V, M, L>>),
     ) {
         // The wrap is the identity: this layer adds no header, so its wire is the child's. The
         // core's record is a slot of this one and its accepts go into this sequence: one record,
@@ -907,20 +1161,25 @@ impl<V: Clone + Ord, L: VolatileLink<Carried<V>>> MultiPaxosReplica<V, L> {
     }
 }
 
-impl<V: Clone + Ord, L: VolatileLink<Carried<V>>> Protocol for MultiPaxosReplica<V, L> {
-    type Cmd = Cmd<V>;
-    type Ind = Ind<V>;
+impl<V, M, L> Protocol for MultiPaxosReplica<V, M, L>
+where
+    V: Clone + Ord + Debug + Serialize + DeserializeOwned,
+    M: StateMachine<V>,
+    L: VolatileLink<Carried<V, M>>,
+{
+    type Cmd = Cmd<V, M::ReadFrom>;
+    type Ind = IndOf<V, M>;
     /// The child's. This layer adds no per-hop state, so it adds no wire field.
-    type Msg = <Synod<V, L> as Protocol>::Msg;
+    type Msg = <Synod<V, M, L> as Protocol>::Msg;
     /// Whatever the link beneath the child is conditional on. This layer bridges none of it.
-    type Scope = <Synod<V, L> as Protocol>::Scope;
+    type Scope = <Synod<V, M, L> as Protocol>::Scope;
     type Note = crate::Note;
-    /// The incarnation, and the core's record as a named part — §4.3.
-    type Meta = Durable;
-    /// The applied sequence, with the core's accepts in the same order.
+    /// The incarnation, the core's record as a named part, and the latest snapshot — §4.3.
+    type Meta = Durable<V, M::Snapshot>;
+    /// The applied entries since the latest snapshot, with the core's accepts in the same order.
     type Entry = Entry<V>;
 
-    fn on_cmd(&mut self, cmd: Cmd<V>, cx: &mut ProtoCx<'_, Self>) {
+    fn on_cmd(&mut self, cmd: Self::Cmd, cx: &mut ProtoCx<'_, Self>) {
         match cmd {
             // `case ⟨request, c⟩ : requests := requests ∪ {c};` then `propose()`.
             Cmd::Append(value) => {
@@ -935,11 +1194,10 @@ impl<V: Clone + Ord, L: VolatileLink<Carried<V>>> Protocol for MultiPaxosReplica
                 self.requests.push_back(command);
                 self.pump(Vec::new(), cx, Vec::new());
             }
-            // The departure the port records. Served from this process's own sequence, so it may
-            // lag an append that has completed elsewhere.
+            // The departure the log port records. Served from this process's own machine, so it
+            // may lag an append that has completed elsewhere; constructible only for a log.
             Cmd::Read { from } => {
-                let entries: Vec<V> =
-                    self.sequence.iter().skip(from.0 as usize).map(|c| c.value.clone()).collect();
+                let (from, entries) = self.machine.read(&from);
                 cx.indicate(Ind::Contents { from, entries });
             }
         }
@@ -958,7 +1216,7 @@ impl<V: Clone + Ord, L: VolatileLink<Carried<V>>> Protocol for MultiPaxosReplica
         }
         self.arm(cx);
         self.maybe_report(cx);
-        let mut due: Vec<synod::Cmd<Command<V>>> = self
+        let mut due: Vec<synod::Cmd<Command<V>, Cargo<V, M>>> = self
             .resweep(cx)
             .into_iter()
             .map(|(slot, command)| synod::Cmd::Propose { slot, command })
@@ -979,21 +1237,31 @@ impl<V: Clone + Ord, L: VolatileLink<Carried<V>>> Protocol for MultiPaxosReplica
         self.through_synod(cx, |s, ccx| s.on_init(ccx));
     }
 
-    /// `⟨ Recovery ⟩` — §4.3. Read the record, write the new incarnation with the core's part carried
-    /// across untouched, fold the applied entries back into the sequence, and hand the core its own
-    /// recovery. The catch-up waits for the core's [`synod::Ind::Recovered`]: a process about to be
-    /// told its storage lied should not be teaching or learning under that identity.
+    /// `⟨ Recovery ⟩` — §4.3. Read the record, write the new incarnation with the rest carried across
+    /// untouched, restore the machine from the snapshot and apply the entries recorded after it, and
+    /// hand the core its own recovery. The catch-up waits for the core's
+    /// [`synod::Ind::Recovered`]: a process about to be told its storage lied should not be teaching
+    /// or learning under that identity.
     fn on_recovery(&mut self, cx: &mut ProtoCx<'_, Self>) {
-        let held = cx.storage().get().cloned();
-        self.incarnation = held.as_ref().map_or(0, |h| h.incarnation) + 1;
-        // One write, this layer's own part changed and the child's slot preserved — the mirror of
+        let held = cx.storage().get().cloned().unwrap_or_default();
+        self.incarnation = held.incarnation + 1;
+        // One write, this layer's own part changed and everything else preserved — the mirror of
         // what the slot does for the child's write.
-        cx.storage()
-            .set(Durable { incarnation: self.incarnation, synod: held.and_then(|h| h.synod) });
+        cx.storage().set(Durable { incarnation: self.incarnation, ..held.clone() });
 
-        // The sequence, from the records. `slot_out` is one past the last applied slot; a slot
-        // skipped as a duplicate after it leaves no record, and the module documentation says what
-        // that costs.
+        if let Some(snapshot) = held.snapshot {
+            self.machine = M::restore(snapshot.state);
+            self.positions = snapshot.positions;
+            self.slot_out = snapshot.slot;
+            for (slot, command) in snapshot.dedup {
+                self.performed.insert(command.clone());
+                self.decisions.insert(slot, command);
+            }
+        }
+        // The entries after the snapshot. One below it is one whose retirement was lost with a
+        // compaction, already inside the snapshot, and is skipped. `slot_out` is one past the last
+        // applied slot; a slot skipped as a duplicate after it leaves no record, and the module
+        // documentation says what that costs.
         let applied: Vec<(Slot, Command<V>)> = cx
             .storage()
             .read_from(Position::START)
@@ -1004,7 +1272,12 @@ impl<V: Clone + Ord, L: VolatileLink<Carried<V>>> Protocol for MultiPaxosReplica
             })
             .collect();
         for (slot, command) in applied {
-            self.sequence.push(command.clone());
+            if slot < self.slot_out {
+                continue;
+            }
+            let _ = self.machine.apply(command.from, &command.value);
+            self.positions += 1;
+            self.since_snapshot += 1;
             self.performed.insert(command.clone());
             self.decisions.insert(slot, command);
             self.slot_out = slot + 1;
@@ -1025,7 +1298,65 @@ impl<V: Clone + Ord, L: VolatileLink<Carried<V>>> Protocol for MultiPaxosReplica
     }
 }
 
-impl<V: Clone + Ord, L: VolatileLink<Carried<V>>> TotalOrderLog<V> for MultiPaxosReplica<V, L> {
+/// Only the log machine's replica is a log: any other cannot serve a read from the start. A replica
+/// over a bounded machine is a replicated state machine and nothing more:
+///
+/// ```
+/// # use recon_core::{NodeId, Position};
+/// # use recon_protocols::replicated_state_machine::{Installed, NoRead};
+/// # use recon_protocols::{StateMachine, ReplicatedStateMachine, MultiPaxosReplica};
+/// #[derive(Default)]
+/// struct Count(u64);
+/// impl StateMachine<u32> for Count {
+///     type Out = u64;
+///     type Snapshot = u64;
+///     const SNAPSHOTS: bool = true;
+///     type ReadFrom = NoRead;
+///     type Install = u64;
+///     fn apply(&mut self, _: NodeId, v: &u32) -> u64 { self.0 += u64::from(*v); self.0 }
+///     fn snapshot(&self) -> u64 { self.0 }
+///     fn restore(s: u64) -> Self { Count(s) }
+///     fn read(&self, from: &NoRead) -> (Position, Vec<u32>) { match *from {} }
+///     fn install(&mut self, s: u64, _: u64) -> Installed<u32, u64, u64> {
+///         self.0 = s;
+///         Installed::Report(s)
+///     }
+/// }
+/// fn requires_a_machine<R: ReplicatedStateMachine<u32, Count>>() {}
+/// requires_a_machine::<MultiPaxosReplica<u32, Count>>();
+/// ```
+///
+/// and is rejected where a log is required:
+///
+/// ```compile_fail
+/// # use recon_core::{NodeId, Position};
+/// # use recon_protocols::replicated_state_machine::{Installed, NoRead};
+/// # use recon_protocols::{StateMachine, TotalOrderLog, MultiPaxosReplica};
+/// # #[derive(Default)]
+/// # struct Count(u64);
+/// # impl StateMachine<u32> for Count {
+/// #     type Out = u64;
+/// #     type Snapshot = u64;
+/// #     const SNAPSHOTS: bool = true;
+/// #     type ReadFrom = NoRead;
+/// #     type Install = u64;
+/// #     fn apply(&mut self, _: NodeId, v: &u32) -> u64 { self.0 += u64::from(*v); self.0 }
+/// #     fn snapshot(&self) -> u64 { self.0 }
+/// #     fn restore(s: u64) -> Self { Count(s) }
+/// #     fn read(&self, from: &NoRead) -> (Position, Vec<u32>) { match *from {} }
+/// #     fn install(&mut self, s: u64, _: u64) -> Installed<u32, u64, u64> {
+/// #         self.0 = s;
+/// #         Installed::Report(s)
+/// #     }
+/// # }
+/// fn requires_a_log<L: TotalOrderLog<u32>>() {}
+/// requires_a_log::<MultiPaxosReplica<u32, Count>>();
+/// ```
+impl<V, L> TotalOrderLog<V> for MultiPaxosReplica<V, Log<V>, L>
+where
+    V: Clone + Ord + Debug + Serialize + DeserializeOwned,
+    L: VolatileLink<Carried<V>>,
+{
     fn append(value: V) -> Cmd<V> {
         Cmd::Append(value)
     }
@@ -1036,13 +1367,44 @@ impl<V: Clone + Ord, L: VolatileLink<Carried<V>>> TotalOrderLog<V> for MultiPaxo
 
     fn classify(ind: Ind<V>) -> LogInd<V> {
         match ind {
-            Ind::Ordered { position, from, value } => LogInd::Ordered { position, from, value },
+            Ind::Ordered { position, from, value, .. } => LogInd::Ordered { position, from, value },
+            // A log replica replays the positions an install covered, so it reports none.
+            Ind::Installed { install, .. } => match install {},
             Ind::Contents { from, entries } => LogInd::Contents { from, entries },
             Ind::SessionEnded { peer, epoch } => LogInd::Boundary(Boundary::Ended { peer, epoch }),
             Ind::SessionEstablished { peer, epoch } => {
                 LogInd::Boundary(Boundary::Established { peer, epoch })
             }
             Ind::StorageScopeEnded { peer } => LogInd::StorageScopeEnded { peer },
+        }
+    }
+}
+
+impl<V, M, L> ReplicatedStateMachine<V, M> for MultiPaxosReplica<V, M, L>
+where
+    V: Clone + Ord + Debug + Serialize + DeserializeOwned,
+    M: StateMachine<V>,
+    L: VolatileLink<Carried<V, M>>,
+{
+    fn submit(value: V) -> Self::Cmd {
+        Cmd::Append(value)
+    }
+
+    fn classify(ind: Self::Ind) -> RsmInd<V, M::Out, M::Install> {
+        match ind {
+            Ind::Ordered { position, from, value, out } => {
+                RsmInd::Applied { position, from, value, out }
+            }
+            Ind::Installed { through, install } => RsmInd::Installed { through, install },
+            // Only a log can be read, and a log's reads answer through the log port. Reported as
+            // nothing at all would be absorbing an indication, so it is a boundary of neither kind:
+            // the port has no read, and this arm cannot be reached through it.
+            Ind::Contents { .. } => unreachable!("a read is submitted only through the log port"),
+            Ind::SessionEnded { peer, epoch } => RsmInd::Boundary(Boundary::Ended { peer, epoch }),
+            Ind::SessionEstablished { peer, epoch } => {
+                RsmInd::Boundary(Boundary::Established { peer, epoch })
+            }
+            Ind::StorageScopeEnded { peer } => RsmInd::StorageScopeEnded { peer },
         }
     }
 }

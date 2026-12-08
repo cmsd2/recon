@@ -91,6 +91,11 @@ pub enum Note {
     /// storage acknowledged is gone, and it stops. The indication says the scope ended; this says
     /// who saw it and what they saw.
     StorageScopeEnded { witness: NodeId, seen: u64 },
+    /// A peer's snapshot through `slot` arrived and was not installed, because this replica had
+    /// already applied that far — a second answer to one request, or a stale one. **Nothing at all
+    /// reaches the trace from the decision**; this says the snapshot was seen and why it changed
+    /// nothing.
+    SnapshotIgnored { slot: u64 },
 }
 
 /// Why something was refused or ignored.

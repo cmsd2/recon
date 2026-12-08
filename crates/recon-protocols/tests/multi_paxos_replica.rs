@@ -20,7 +20,7 @@ use recon_protocols::multi_paxos_replica::{
 };
 use recon_protocols::multi_paxos_synod::{Slot, SynodMsg, Wire};
 use recon_protocols::session_link::SessionLink;
-use recon_protocols::{Note, Timing};
+use recon_protocols::{Log, Note, Timing};
 use recon_sim::{Config, Sim};
 use std::collections::BTreeMap;
 
@@ -38,8 +38,10 @@ fn timing() -> Timing {
     Timing { retransmit: Duration::from_millis(10), heartbeat: BOUND * 2, detect_after: BOUND * 6 }
 }
 
-type Replica = MultiPaxosReplica<u32, SessionLink<Carried<u32>>>;
+type Replica = MultiPaxosReplica<u32, Log<u32>, SessionLink<Carried<u32>>>;
 type Msg = Wire<Carried<u32>>;
+/// What a log replica writes: its record, with the log machine's snapshot, and its entries.
+type LogStore = MemStore<Durable<u32, Vec<(NodeId, u32)>>, Entry<u32>>;
 
 fn replica_over(members: &'static [NodeId]) -> impl Fn(NodeId) -> Replica {
     move |me| MultiPaxosReplica::new(me, members.iter().copied(), timing())
@@ -851,7 +853,7 @@ fn a_replica_stranded_by_a_collection_catches_up_from_a_peer() {
 /// nothing else".
 struct Hand {
     nodes: BTreeMap<NodeId, Replica>,
-    stores: BTreeMap<NodeId, MemStore<Durable, Entry<u32>>>,
+    stores: BTreeMap<NodeId, LogStore>,
     timers: BTreeMap<NodeId, Vec<TimerId>>,
     wire: Vec<(NodeId, NodeId, Msg)>,
     /// What `settle` refused to deliver. A test that drops one message needs to know the message
@@ -978,7 +980,7 @@ impl Hand {
 
     /// The Synod messages in flight from `from` to `to`. Heartbeats share the wire and are never
     /// what a test about the algorithm means.
-    fn synod_from(&self, from: NodeId, to: NodeId) -> Vec<SynodMsg<Command<u32>>> {
+    fn synod_from(&self, from: NodeId, to: NodeId) -> Vec<Carried<u32>> {
         self.wire
             .iter()
             .filter(|(f, t, _)| *f == from && *t == to)
@@ -1358,6 +1360,518 @@ fn a_replica_recovers_after_its_cores_compaction_is_lost() {
     for node in FIVE {
         assert!(ordered_at(&s, node).contains(&999), "{node} ordered the append after recovery");
     }
+}
+
+// ------------------------------------------------- a replica over a state machine
+
+type Counting = MultiPaxosReplica<u32, common::Counter, SessionLink<Carried<u32, common::Counter>>>;
+
+fn counting_sim(members: &'static [NodeId], config: Config) -> Sim<Counting> {
+    let mut s: Sim<Counting> = Sim::new(config.sessions(), members, move |me| {
+        MultiPaxosReplica::new(me, members.iter().copied(), timing())
+    });
+    s.record_notes();
+    s.deliver_session_events();
+    s
+}
+
+/// Every command `node` reported applied, with its result.
+fn results_at(s: &Sim<Counting>, node: NodeId) -> Vec<(Position, u32, u64)> {
+    s.trace()
+        .indications_at(node)
+        .filter_map(|i| match i {
+            Ind::Ordered { position, value, out, .. } => Some((*position, *value, *out)),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn every_replica_over_a_machine_reaches_the_same_state_with_the_same_results() {
+    let mut s = counting_sim(&FIVE, synchronous(120));
+    for (i, node) in FIVE.iter().enumerate() {
+        s.command(*node, Cmd::Append(i as u32 + 1));
+    }
+    s.run_for(Duration::from_millis(2000));
+    let total: u64 = (1..=5).sum();
+    let at_a = results_at(&s, A);
+    assert_eq!(at_a.len(), 5, "every submission applied");
+    for node in FIVE {
+        assert_eq!(s.at(node).machine().total, total, "{node} reached the same state");
+        assert_eq!(
+            results_at(&s, node),
+            at_a,
+            "{node} applied the same commands with the same results"
+        );
+    }
+}
+
+/// One counter replica among three, driven by hand: decisions arrive as the test says.
+struct Lone {
+    replica: Counting,
+    store: MemStore<Durable<u32, u64>, Entry<u32>>,
+    rng: ChaCha8Rng,
+    ids: u64,
+    inds: Vec<Ind<u32, u64, u64>>,
+    notes: Vec<Note>,
+}
+
+impl Lone {
+    fn new() -> Self {
+        Self::every(common_snapshot_every())
+    }
+
+    fn every(k: u64) -> Self {
+        let mut lone = Lone {
+            replica: MultiPaxosReplica::new(A, THREE, timing()).with_snapshot_every(k),
+            store: MemStore::default(),
+            rng: ChaCha8Rng::seed_from_u64(5),
+            ids: 0,
+            inds: Vec::new(),
+            notes: Vec::new(),
+        };
+        lone.event(Event::Init);
+        lone
+    }
+
+    fn event(
+        &mut self,
+        event: Event<
+            Cmd<u32, recon_protocols::replicated_state_machine::NoRead>,
+            Wire<Carried<u32, common::Counter>>,
+            SessionEvent,
+        >,
+    ) {
+        let effects = step_noting(
+            &mut self.replica,
+            event,
+            Time::ZERO,
+            &mut self.rng,
+            &mut self.store,
+            &mut self.ids,
+            &mut self.notes,
+        );
+        for e in effects {
+            if let Effect::Indicate(ind) = e {
+                self.inds.push(ind);
+            }
+        }
+    }
+
+    fn decide(&mut self, slot: Slot, command: Command<u32>) {
+        self.event(Event::Msg { from: B, msg: Wire::Synod(SynodMsg::Decision { slot, command }) });
+    }
+
+    fn ship(&mut self, snapshot: recon_protocols::multi_paxos_replica::Snapshot<u32, u64>) {
+        self.event(Event::Msg { from: B, msg: Wire::Synod(SynodMsg::Cargo(snapshot)) });
+    }
+
+    fn applied(&self) -> Vec<(Position, u32, u64)> {
+        self.inds
+            .iter()
+            .filter_map(|i| match i {
+                Ind::Ordered { position, value, out, .. } => Some((*position, *value, *out)),
+                _ => None,
+            })
+            .collect()
+    }
+}
+
+fn command(from: NodeId, seq: u64, value: u32) -> Command<u32> {
+    Command { from, cid: RequestId { incarnation: 0, seq }, value }
+}
+
+#[test]
+fn a_command_decided_twice_is_applied_to_the_machine_once() {
+    let mut lone = Lone::new();
+    let c = command(B, 0, 5);
+    lone.decide(1, c.clone());
+    lone.decide(2, c);
+    lone.decide(3, command(B, 1, 7));
+    assert_eq!(lone.replica.machine().total, 12, "5 once, then 7");
+    assert_eq!(
+        lone.applied(),
+        vec![(Position(0), 5, 5), (Position(1), 7, 12)],
+        "the second slot passed without a position or a result"
+    );
+    assert_eq!(lone.replica.slot_out(), 4, "while every slot was passed");
+}
+
+fn common_snapshot_every() -> u64 {
+    recon_protocols::multi_paxos_replica::SNAPSHOT_EVERY
+}
+
+// ------------------------------------------------- snapshots taken
+
+#[test]
+fn a_snapshot_is_one_compaction_retiring_what_it_covers() {
+    let mut lone = Lone::every(2);
+    for i in 0..4u32 {
+        lone.decide(u64::from(i) + 1, command(B, u64::from(i), i + 1));
+    }
+    assert_eq!(lone.replica.machine().total, 10);
+    assert_eq!(lone.store.compactions(), 2, "one per two entries applied");
+    assert_eq!(lone.store.writes(), 4, "and the writes are the four applied entries, nothing more");
+    let snapshot = lone.store.get().and_then(|d| d.snapshot.clone()).expect("a snapshot");
+    assert_eq!((snapshot.slot, snapshot.positions, snapshot.state), (5, 4, 10));
+    assert!(
+        lone.store
+            .read_from(Position::START)
+            .iter()
+            .all(|e| !matches!(e, Entry::Applied { slot, .. } if *slot < snapshot.slot)),
+        "no applied entry below the snapshot is readable"
+    );
+    assert!(lone.store.held() > lone.store.len(), "retired, not deleted");
+}
+
+#[test]
+fn a_recovered_replica_restores_its_machine_from_a_snapshot_it_took() {
+    let mut lone = Lone::every(2);
+    for i in 0..5u32 {
+        lone.decide(u64::from(i) + 1, command(B, u64::from(i), i + 1));
+    }
+    let (total, slot_out, len) =
+        (lone.replica.machine().total, lone.replica.slot_out(), lone.replica.len());
+    assert_eq!(lone.store.compactions(), 2, "snapshots at two and four entries, then one more");
+
+    // A fresh incarnation over the same store, as a crash and restart would leave it.
+    lone.replica = MultiPaxosReplica::new(A, THREE, timing()).with_snapshot_every(2);
+    lone.event(Event::Recovery);
+    assert_eq!(
+        lone.replica.machine().total,
+        total,
+        "rebuilt from the snapshot and the entry after"
+    );
+    assert_eq!((lone.replica.slot_out(), lone.replica.len()), (slot_out, len));
+}
+
+#[test]
+fn the_log_machine_takes_no_snapshot_of_its_own() {
+    let config = synchronous(121).sessions();
+    let mut s: Sim<Replica> = Sim::new(config, &FIVE, |me| {
+        MultiPaxosReplica::new(me, FIVE, timing()).with_snapshot_every(1)
+    });
+    s.record_notes();
+    s.deliver_session_events();
+    for i in 0..10u32 {
+        s.command(E, Cmd::Append(i));
+    }
+    settle(&mut s);
+    for node in FIVE {
+        let st = s.storage(node).unwrap();
+        assert!(st.get().and_then(|d| d.snapshot.as_ref()).is_none(), "{node} took a snapshot");
+        assert_eq!(applied_on_disk(&s, node), 10, "{node} retired an applied entry");
+    }
+}
+
+fn counting_sim_with(config: Config, every: u64) -> Sim<Counting> {
+    let mut s: Sim<Counting> = Sim::new(config.sessions(), &FIVE, move |me| {
+        MultiPaxosReplica::new(me, FIVE, timing()).with_snapshot_every(every)
+    });
+    s.record_notes();
+    s.deliver_session_events();
+    s
+}
+
+fn snapshot_at(s: &Sim<Counting>, node: NodeId) -> Option<(Slot, u64)> {
+    s.storage(node)?.get()?.snapshot.as_ref().map(|sn| (sn.slot, sn.state))
+}
+
+fn last_write_at(s: &Sim<Counting>, node: NodeId) -> Option<recon_core::WriteKind> {
+    s.trace().events().iter().rev().find_map(|e| match e {
+        recon_sim::TraceEvent::Wrote { node: n, kind, .. } if *n == node => Some(*kind),
+        _ => None,
+    })
+}
+
+#[test]
+fn a_replica_whose_snapshot_compaction_was_lost_recovers_its_earlier_state() {
+    let mut s = counting_sim_with(synchronous(122).collect_after(Duration::from_secs(5)), 3);
+    for v in 1..=4u32 {
+        s.command(E, Cmd::Append(v));
+    }
+    s.run_for(Duration::from_millis(2000));
+    // Step until A takes a snapshot as its last record, and stop in that instant.
+    let mut before = s.storage(A).and_then(|st| st.get().cloned());
+    for v in 5..=12u32 {
+        s.command(E, Cmd::Append(v));
+    }
+    loop {
+        assert!(s.step(), "the run ended before A took a snapshot as its last record");
+        let now = s.storage(A).and_then(|st| st.get().cloned());
+        let changed = now.as_ref().and_then(|d| d.snapshot.as_ref())
+            != before.as_ref().and_then(|d| d.snapshot.as_ref());
+        if changed && last_write_at(&s, A) == Some(recon_core::WriteKind::Compact) {
+            let (b, n) = (before.unwrap(), now.unwrap());
+            assert_eq!(n.synod, b.synod, "the core's part is carried across as last written");
+            assert_eq!(n.incarnation, b.incarnation);
+            break;
+        }
+        before = now;
+    }
+    let total = s.at(A).machine().total;
+    s.crash(A);
+
+    let rest: Vec<NodeId> = FIVE.iter().copied().filter(|n| *n != A).collect();
+    s.partition(&[&[A], &rest]);
+    s.run_for(DRAIN);
+    s.restart_truncated(A, 1);
+    assert!(
+        s.trace().events().iter().any(|e| matches!(
+            e,
+            recon_sim::TraceEvent::Recovered { node, lost: recon_sim::Lost::Last(t), .. }
+                if *node == A && t.compactions == 1 && t.writes == 0
+        )),
+        "the restart took back the snapshot and nothing else"
+    );
+    assert_eq!(
+        s.at(A).machine().total,
+        total,
+        "the earlier snapshot and entries give the same state"
+    );
+    s.deliver_session_events();
+    s.heal();
+    s.deliver_session_events();
+    s.run_for(Duration::from_millis(2000));
+    assert!(!s.at(A).is_stopped(), "losing a snapshot is not a storage-scope ending");
+
+    s.command(E, Cmd::Append(100));
+    s.run_for(Duration::from_millis(2000));
+    let everyone = s.at(E).machine().total;
+    assert_eq!(s.at(A).machine().total, everyone, "A applies what comes after, with everyone");
+}
+
+#[test]
+fn a_bounded_machines_replica_does_not_grow_with_commands_handled() {
+    let after = |commands: u32| {
+        let mut s =
+            counting_sim_with(synchronous(123).collect_after(Duration::from_millis(100)), 4);
+        for v in 0..commands {
+            s.command(E, Cmd::Append(v));
+        }
+        s.run_for(Duration::from_millis(4000));
+        assert!(
+            FIVE.iter().all(|&n| s.at(n).machine().total == (0..u64::from(commands)).sum::<u64>()),
+            "commands={commands}: every replica applied everything"
+        );
+        assert!(
+            FIVE.iter().all(|&n| snapshot_at(&s, n).is_some()),
+            "commands={commands}: every replica took snapshots"
+        );
+        assert!(s.trace().collections() > 0, "commands={commands}: retired entries were collected");
+        let disk = FIVE.iter().map(|&n| s.held(n)).max().unwrap();
+        let memory = FIVE.iter().map(|&n| s.at(n).decisions_held()).max().unwrap();
+        (disk, memory)
+    };
+    let (short_disk, short_memory) = after(20);
+    let (long_disk, long_memory) = after(80);
+    assert_eq!(short_disk, long_disk, "on disk, the same figure at either length");
+    assert!(long_memory <= recon_protocols::multi_paxos_replica::RETAIN as usize + 1);
+    assert!(short_memory <= recon_protocols::multi_paxos_replica::RETAIN as usize + 1);
+}
+
+// ------------------------------------------------- snapshots installed
+
+use recon_protocols::multi_paxos_replica::Snapshot;
+
+/// The state of a run A missed: ten slots, seven commands, a total of fifty, and the decision at
+/// slot 9 still inside the duplicate filter.
+fn missed(dedup: Vec<(Slot, Command<u32>)>) -> Snapshot<u32, u64> {
+    Snapshot { slot: 10, positions: 7, state: 50, dedup }
+}
+
+#[test]
+fn an_install_is_a_write_and_then_a_compaction_and_survives_a_restart() {
+    let mut lone = Lone::every(100);
+    lone.decide(1, command(B, 0, 4));
+    let (w, c) = (lone.store.writes(), lone.store.compactions());
+    lone.ship(missed(vec![]));
+    assert_eq!(lone.replica.machine().total, 50, "installed");
+    assert_eq!((lone.replica.slot_out(), lone.replica.len()), (10, 7));
+    assert_eq!(lone.store.writes(), w + 1, "one acknowledged write: the report will reveal it");
+    assert_eq!(lone.store.compactions(), c + 1, "and one compaction retiring what it covers");
+    assert!(
+        lone.inds.iter().any(|i| matches!(i, Ind::Installed { through: Position(7), install: 50 })),
+        "the layer above was told, naming the first position after it"
+    );
+
+    lone.replica = MultiPaxosReplica::new(A, THREE, timing()).with_snapshot_every(100);
+    lone.event(Event::Recovery);
+    assert_eq!(lone.replica.machine().total, 50, "the installed state came back from disk");
+    assert_eq!((lone.replica.slot_out(), lone.replica.len()), (10, 7));
+}
+
+#[test]
+fn a_command_decided_again_just_above_an_installed_snapshot_is_skipped() {
+    let mut lone = Lone::every(100);
+    let c = command(C, 3, 9);
+    lone.ship(missed(vec![(9, c.clone())]));
+    let before = lone.applied().len();
+    lone.decide(10, c);
+    assert_eq!(lone.replica.machine().total, 50, "applied below the snapshot, so not again");
+    assert_eq!(lone.applied().len(), before, "no position, no result");
+    assert_eq!(lone.replica.slot_out(), 11, "while the slot passed");
+}
+
+#[test]
+fn an_outstanding_proposal_below_an_installed_snapshot_is_requeued_and_applied_once() {
+    let mut lone = Lone::every(100);
+    lone.event(Event::Cmd(Cmd::Append(3)));
+    let mine: Vec<Slot> = lone.replica.proposed_slots().collect();
+    assert_eq!(mine, vec![1], "A's command took slot 1");
+    lone.ship(missed(vec![]));
+    assert!(
+        lone.notes.iter().any(|n| matches!(n, Note::ProposalDisplaced { slot: 1 })),
+        "the snapshot covered slot 1 without A's command, so it was put back"
+    );
+    let again: Vec<Slot> = lone.replica.proposed_slots().collect();
+    assert_eq!(again, vec![10], "and proposed again at the first slot above the snapshot");
+
+    let requeued = command(A, 0, 3);
+    lone.decide(10, requeued);
+    assert_eq!(lone.replica.machine().total, 53, "applied once");
+}
+
+#[test]
+fn a_proposal_the_snapshot_already_applied_is_not_requeued() {
+    let mut lone = Lone::every(100);
+    lone.event(Event::Cmd(Cmd::Append(3)));
+    lone.ship(missed(vec![(1, command(A, 0, 3))]));
+    assert_eq!(lone.replica.proposed_slots().count(), 0, "done, not proposed again");
+    assert_eq!(lone.replica.waiting(), 0);
+}
+
+#[test]
+fn a_stale_snapshot_is_ignored_and_says_so() {
+    let mut lone = Lone::every(100);
+    lone.ship(missed(vec![]));
+    let w = lone.store.writes();
+    lone.ship(Snapshot { slot: 8, positions: 5, state: 30, dedup: vec![] });
+    assert_eq!(lone.replica.machine().total, 50, "nothing went backwards");
+    assert_eq!(lone.store.writes(), w, "and nothing was written");
+    assert!(lone.notes.iter().any(|n| matches!(n, Note::SnapshotIgnored { slot: 8 })));
+}
+
+/// Crash `node`, drain, and keep it partitioned while the others run `commands` appends past a
+/// narrow retention window and collect; then restart and heal it.
+fn strand_and_return<P>(
+    s: &mut Sim<P>,
+    node: NodeId,
+    by: NodeId,
+    commands: u32,
+    append: impl Fn(u32) -> P::Cmd,
+) where
+    P: recon_core::Protocol,
+    P::Cmd: Clone,
+    P::Msg: Clone + PartialEq,
+    P::Ind: Clone,
+    P::Meta: Clone,
+    P::Entry: Clone,
+    P::Scope: From<recon_core::SessionEvent>,
+{
+    s.crash(node);
+    let rest: Vec<NodeId> = FIVE.iter().copied().filter(|n| *n != node).collect();
+    s.partition(&[&[node], &rest]);
+    s.run_for(DRAIN);
+    for v in 0..commands {
+        s.command(by, append(v + 1));
+    }
+    s.run_for(Duration::from_millis(4000));
+    s.restart(node);
+    s.deliver_session_events();
+    s.heal();
+    s.deliver_session_events();
+    s.run_for(Duration::from_millis(4000));
+}
+
+#[test]
+fn a_stranded_counter_replica_is_caught_up_through_a_snapshot() {
+    let config = synchronous(124).sessions();
+    let mut s: Sim<Counting> =
+        Sim::new(config, &FIVE, |me| MultiPaxosReplica::new(me, FIVE, timing()).with_retain(4));
+    s.record_notes();
+    s.deliver_session_events();
+    s.command(E, Cmd::Append(1));
+    s.run_for(Duration::from_millis(2000));
+    strand_and_return(&mut s, A, E, 30, Cmd::Append);
+
+    assert!(
+        s.trace().indications_at(A).any(|i| matches!(i, Ind::Installed { .. })),
+        "A installed a peer's snapshot: nothing else held what it missed"
+    );
+    assert_eq!(s.at(A).machine().total, s.at(E).machine().total, "and holds its peers' state");
+    s.command(E, Cmd::Append(1000));
+    s.run_for(Duration::from_millis(2000));
+    assert_eq!(s.at(A).machine().total, s.at(E).machine().total, "and applies what follows");
+    assert!(!s.at(A).is_stopped());
+}
+
+#[test]
+fn a_stranded_log_replica_is_caught_up_and_replays_every_position() {
+    let config = synchronous(125).sessions();
+    let mut s: Sim<Replica> =
+        Sim::new(config, &FIVE, |me| MultiPaxosReplica::new(me, FIVE, timing()).with_retain(4));
+    s.record_notes();
+    s.deliver_session_events();
+    s.command(E, Cmd::Append(1));
+    settle(&mut s);
+    strand_and_return(&mut s, A, E, 30, Cmd::Append);
+
+    let peers: Vec<u32> = s.at(E).entries().copied().collect();
+    assert_eq!(peers.len(), 31, "the run the others made");
+    assert_eq!(s.at(A).entries().copied().collect::<Vec<_>>(), peers, "A holds the same log");
+    let positions = positions_at(&s, A);
+    assert_eq!(
+        positions,
+        (0..positions.len() as u64).map(Position).collect::<Vec<_>>(),
+        "every position reported, the snapshot's included: a log replica replays"
+    );
+    assert_eq!(ordered_at(&s, A), peers, "with the same values, in order");
+    assert!(
+        s.trace().sends().any(|(_, to, m)| to == A && matches!(m, Wire::Synod(SynodMsg::Cargo(_)))),
+        "and it came by snapshot, not by decisions nobody held"
+    );
+}
+
+#[test]
+fn a_settled_run_sends_no_snapshot() {
+    let mut s = counting_sim_with(synchronous(126), 4);
+    for v in 0..20u32 {
+        s.command(E, Cmd::Append(v));
+    }
+    s.run_for(Duration::from_millis(4000));
+    let cargo =
+        s.trace().sends().filter(|(_, _, m)| matches!(m, Wire::Synod(SynodMsg::Cargo(_)))).count();
+    assert_eq!(cargo, 0, "nobody was behind, so nobody was sent a snapshot");
+    common::assert_send_rate_flat!(s, Duration::from_millis(400), 4);
+}
+
+#[test]
+fn a_bounded_machine_compacts_once_per_snapshot_interval_net_of_the_core() {
+    let mut s = counting_sim_with(synchronous(127), 4);
+    for v in 0..10u32 {
+        s.command(E, Cmd::Append(v));
+    }
+    s.run_for(Duration::from_millis(3000));
+    for node in FIVE {
+        let st = s.storage(node).unwrap();
+        let core =
+            s.trace().notes_at(node).filter(|n| matches!(n, Note::CollectedBelow { .. })).count()
+                as u64;
+        assert_eq!(
+            st.compactions() - core,
+            10 / 4,
+            "{node}: one of its own per four entries applied"
+        );
+        assert_eq!(s.at(node).len(), 10, "{node} applied all ten, and installed nothing");
+    }
+    assert!(
+        s.trace().events().iter().any(|e| matches!(
+            e,
+            recon_sim::TraceEvent::Wrote { kind: recon_core::WriteKind::Compact, .. }
+        )),
+        "compactions happened, so the identity is not vacuous"
+    );
 }
 
 mod common;

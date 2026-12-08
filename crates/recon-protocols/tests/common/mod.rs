@@ -97,3 +97,47 @@ pub fn records_covering_writes<M, I, N, C>(
     }
     records
 }
+
+/// A machine whose state stays one number however many commands it applies: the bounded machine
+/// the snapshot suites need. Adds each command to a total and returns the new total.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Counter {
+    pub total: u64,
+}
+
+impl recon_protocols::StateMachine<u32> for Counter {
+    type Out = u64;
+    type Snapshot = u64;
+    const SNAPSHOTS: bool = true;
+    type ReadFrom = recon_protocols::replicated_state_machine::NoRead;
+    type Install = u64;
+
+    fn apply(&mut self, _from: NodeId, value: &u32) -> u64 {
+        self.total += u64::from(*value);
+        self.total
+    }
+
+    fn snapshot(&self) -> u64 {
+        self.total
+    }
+
+    fn restore(snapshot: u64) -> Self {
+        Counter { total: snapshot }
+    }
+
+    fn read(
+        &self,
+        from: &recon_protocols::replicated_state_machine::NoRead,
+    ) -> (recon_core::Position, Vec<u32>) {
+        match *from {}
+    }
+
+    fn install(
+        &mut self,
+        snapshot: u64,
+        _reported: u64,
+    ) -> recon_protocols::Installed<u32, u64, u64> {
+        self.total = snapshot;
+        recon_protocols::Installed::Report(snapshot)
+    }
+}
