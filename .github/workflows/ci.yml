@@ -1,4 +1,4 @@
-# The gate, and the published documentation.
+# The gate, the Multi-Paxos book, and the published documentation.
 #
 # The build step is `./scripts/check.sh` and nothing that reimplements it. That script is the
 # definition of "clean" for this project — `CLAUDE.md` names it as the gate for every commit, and
@@ -58,9 +58,51 @@ jobs:
       - name: Run the gate
         run: ./scripts/check.sh
 
+  # The Multi-Paxos book in `docs/paxos`, as HTML and PDF. On every pull request as well as on
+  # `master`, so a change that breaks the book's build is caught where it is made rather than at
+  # deployment. Quarto is pinned to the version the book was written against; its own setup action
+  # is the one dependency added for it, and TinyTeX with the packages below is the smallest LaTeX
+  # that builds the PDF. Quarto installs any package missing from the list on first use, so the
+  # list is a speed-up rather than a definition.
+  book:
+    name: Multi-Paxos book
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: quarto-dev/quarto-actions/setup@v2
+        with:
+          version: 1.10.19
+          tinytex: true
+
+      # The setup action installs TinyTeX but leaves its binaries off PATH, and Quarto needs `tlmgr`
+      # on PATH to install any package missing from the list below.
+      - name: Put TinyTeX on PATH
+        run: echo "$HOME/.TinyTeX/bin/x86_64-linux" >> "$GITHUB_PATH"
+
+      # rsvg-convert turns the book's Graphviz figures into PDF for LaTeX.
+      - name: Install what the PDF needs
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q librsvg2-bin
+          tlmgr install koma-script unicode-math lualatex-math fontspec lm lm-math dejavu \
+            microtype float caption bookmark xcolor framed fancyvrb booktabs etoolbox \
+            tcolorbox pgf environ tikzfill pdfcol mdwtools
+
+      - name: Render
+        run: quarto render docs/paxos
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: book
+          path: docs/paxos/_book
+          if-no-files-found: error
+          retention-days: 7
+
   docs:
-    name: API documentation
-    needs: check
+    name: API documentation and book
+    needs: [check, book]
     if: github.ref == 'refs/heads/master'
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -100,6 +142,18 @@ jobs:
       # intra-doc link cannot reach the published site.
       - name: Build the documentation
         run: cargo doc --workspace --no-deps
+
+      # The book goes under `book/`, beside the crates rather than in place of them, so every URL
+      # rustdoc has ever published here keeps working. rustdoc names each crate's directory after
+      # the crate, so the two collide only if a workspace crate is ever called `book`.
+      #
+      # This site is `master`. Once the crates are on crates.io, docs.rs documents each release,
+      # and crates.io links there by default because no crate sets `documentation`. Leave it unset:
+      # pointing it here would send a reader of a release to documentation of unreleased code.
+      - uses: actions/download-artifact@v4
+        with:
+          name: book
+          path: target/doc/book
 
       # `cargo doc` writes no landing page. Redirecting to one crate would be picking a favourite,
       # and how the three relate is itself worth saying on the way in.

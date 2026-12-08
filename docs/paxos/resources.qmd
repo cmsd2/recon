@@ -1,0 +1,84 @@
+# Resources {#sec-resources}
+
+Cachin, Guerraoui and Rodrigues present their algorithms as transcriptions that inherit the book's
+omissions, and the book omits garbage collection. The repository distinguishes a *transcription*,
+which renders an algorithm faithfully enough to read against its page, from an *implementation*,
+which keeps the same guarantees while consuming resources bounded by something other than the
+length of the run [@recon-bounded]. Both Multi-Paxos modules are implementations. This chapter
+states their bounds and the measurements behind them.
+
+## The rule
+
+State is bounded by membership, by a window of slots, or by a configured capacity, and never by the
+number of commands handled. The same rule applies to work: a periodic task whose cost grows with
+everything ever sent is unbounded even if each item is small.
+
+Two kinds of test enforce the rule for each implementation. One runs a growing number of commands and
+asserts that state does not grow with them. The other runs successive windows of time after the work
+has finished and asserts that the last window's send rate is no higher than the first's. The second
+exists because the first was not enough: seven modules with bounded state once shipped with a send
+rate that grew linearly in time.
+
+## Memory {#sec-resources-memory}
+
+| State | Bound | Released by |
+|---|---|---|
+| acceptor's accepted pvalues | one per slot between the watermark and the frontier | collection (§4.2) |
+| leader's proposals and decided slots | one per slot over the same range | collection |
+| reports of progress | one per member | none needed |
+| scout | one, holding at most one pvalue per slot | adoption or preemption |
+| commanders | one per slot in flight | decision or ballot change |
+| replica's requests and proposals | the queue, and at most $\mathit{WINDOW}$ proposals | proposal and decision |
+| replica's decisions and duplicate filter | $\mathit{RETAIN}$ slots below $\mathit{slot\_out}$ | the retention window |
+| Synod instances and schedule | the configurations still in use | retirement |
+| application state | the machine's own | the machine's snapshots |
+
+: Memory bounds. {#tbl-memory}
+
+The bound on the acceptor and leader is conditional, and the condition is the source's. Collection
+needs $f + 1$ of the $2f + 1$ members to report their progress, so a run in which $f$ members have
+crashed collects nothing and its state grows again. §4.2 says as much: "no garbage collection could
+be done". A test records that this stall is specified behaviour.
+
+The log machine is exempt from the bound on application state. A log grows with what is appended to
+it; that is its data. Every other machine is bounded by its snapshots.
+
+## Disk {#sec-resources-disk}
+
+On disk, each Synod instance holds the accepts between its watermark and the frontier, plus those
+retired by compactions within $\delta_{\mathit{collect}}$, and one rewritten record. A replica whose
+machine takes snapshots holds its latest snapshot and at most $\mathit{SNAPSHOT\_EVERY}$ applied entries
+after it, plus what was retired within $\delta_{\mathit{collect}}$. The disk bound carries one more
+condition than the memory bound: the process must run for $\delta_{\mathit{collect}}$ after a
+compaction for the retired entries to be removed, since a stopped process removes nothing.
+
+The write costs are measured. An accept costs one appended entry and no rewrite. An applied command
+costs one appended entry, net of the consensus core beneath. A watermark advance costs one compaction
+per process, and an idle run costs nothing. A machine that takes snapshots compacts once per snapshot
+interval.
+
+## Messages {#sec-resources-messages}
+
+The repository asks of each implementation in its real-world set that it send the messages the
+algorithm needs and no more, and tests the count against the algorithm rather than only checking that
+the run terminates.
+
+| Work | Messages per process, $n$ acceptors |
+|---|---|
+| phase two, per command | one $\textit{P2a}$ and one $\textit{P2b}$ per acceptor, one $\textit{Decision}$ to every other member |
+| phase one, per change of leader | one $\textit{P1a}$ and one $\textit{P1b}$ per acceptor, independent of the commands that follow |
+| reconfiguration | phase one in the new instance, and at most $\mathit{WINDOW} - 1$ no-ops in a quiet run |
+| idle | heartbeats of $\Omega$ and periodic progress reports, at a rate independent of the run's length |
+
+: Message costs. {#tbl-messages}
+
+The retransmission sweep visits the outstanding $\textit{waitfor}$ sets. Each is bounded by
+membership, but their number grows with the slots proposed and not yet decided, so one sweep costs
+membership times the slots in flight. A decision retires its commander, so once the work completes the
+sweep is empty. Nothing resends history.
+
+## Snapshot size {#sec-resources-snapshots}
+
+A snapshot is one message. For a bounded machine it is small. For the log machine it is the whole
+sequence, sent only to a replica that has fallen behind the retention window. The repository's
+roadmap records measuring this as further work, and limiting it beyond that.

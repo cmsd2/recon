@@ -1,0 +1,200 @@
+# Durability and recovery {#sec-durability}
+
+§4.3 of the survey observes that Paxos tolerates the failure of a minority of acceptors and of all
+but one replica, and that beyond those bounds it preserves consistency but loses liveness. It
+therefore suggests keeping the state of acceptors and replicas on disk, and classifies a process that
+recovers from disk as slow rather than crashed. This chapter describes what the implementation
+writes, how a process recovers, and what it does about the case §4.3 leaves aside: a process that
+recovers without a write its storage acknowledged.
+
+## What is written, and when {#sec-durability-writes}
+
+@tbl-durable lists every piece of durable state, how it is kept, and which effect it must precede.
+Each row is an instance of the durable-before-visible discipline of @sec-storage.
+
+| State | Kept as | Precedes |
+|---|---|---|
+| the acceptor's promise | the Synod part of the record | the $\textit{P1b}$ that reveals it |
+| an accepted pvalue | one appended entry, tagged with the epoch | the $\textit{P2b}$ that reveals it |
+| the leader's round | the Synod part of the record | the first $\textit{P1a}$ under it |
+| the Synod watermark | a compaction that also retires the accepts below it | the in-memory discard below it |
+| each peer's highest write count | the Synod part, whenever that part is written for another reason | nothing; see @sec-durability-limits |
+| an applied command | one appended entry | the $\textit{Ordered}$ that reveals it |
+| the incarnation | the replica's record, written at each recovery | the first request identifier minted in it |
+| a snapshot this replica took | a compaction that also retires the entries it covers | nothing |
+| a snapshot installed from a peer | a write, then a compaction retiring the entries it covers | the next progress report |
+| the retirement of a configuration | a compaction removing the instance's part and retiring its accepts | nothing |
+
+: Durable state. {#tbl-durable}
+
+Accepts are appended rather than rewritten. The accepted set holds one pvalue per slot across the
+window of undecided slots; rewriting it on each accept would cost a window of pvalues per accept,
+while appending costs one. Recovery folds the entries into a map, keeping the latest accept for each
+slot, ignores entries below the recovered watermark, and takes the promise to be the higher of the
+recorded promise and the highest ballot among the surviving accepts. An accept implies the promise
+at its ballot, which is why an accept that also raises $\mathit{ballot\_num}$ costs one append and
+not an append and a rewrite.
+
+## Recovery {#sec-durability-recovery}
+
+A Synod instance that recovers restores its promise, round, watermark and the write counts it has
+seen, and rebuilds its accepted set from its entries. It sets its leader ballot to the round after the
+one on record, so it never reuses a ballot. Its proposals, scout, commanders and decided map are
+volatile: a recovered leader is passive until $\Omega$ trusts it, the replica proposes again what was
+outstanding, and decisions are relearned by catching up.
+
+A replica that recovers writes a new incarnation, restores its machine from the latest snapshot,
+replays the applied entries after it (rebuilding the schedule from the reconfigurations among them),
+and sets $\mathit{slot\_in} := \mathit{slot\_out}$. It starts an instance for each configuration in
+the schedule of which it is a member and which it has not retired. When the instances report that
+the storage handshake below has completed, it asks a peer for whatever was decided while it was down.
+
+A slot the replica skipped as a duplicate after its last applied entry leaves no record, so the
+recovered $\mathit{slot\_out}$ may be lower than before by the number of such slots. Their
+decisions are fetched again and skipped again within the retention window. A record per skip would
+remove this, at the cost of a write per duplicate, and the implementation does not pay it.
+
+### Request identifiers are scoped by the incarnation {#sec-durability-cid}
+
+A request identifier is a pair $(\mathit{incarnation}, \mathit{seq})$, where the incarnation is
+written once at each recovery and $\mathit{seq}$ is a volatile counter. The submission path writes
+nothing for the identifier. A counter alone would restart at zero after a crash, and the recovered
+replica could mint an identifier that a peer's duplicate filter has already seen; the filter would
+then drop a genuinely new command as a repeat. The general rule, recorded in the repository's
+conventions, is that an identifier is as durable as the state it keys: here the duplicate filter is
+durable and cluster-wide, so the identifier must not repeat across incarnations.
+
+## Lost storage {#sec-durability-lost}
+
+§4.3 ends with a sentence that this implementation keeps: "Only a process that suffers a permanent
+disk failure would be considered crashed." A process that loses a write its storage acknowledged is
+not merely slow, and the protocol cannot treat it as slow.
+
+The danger is specific. Suppose acceptor $\alpha$ accepted $\langle b, s, c \rangle$, its
+$\textit{P2b}$ was counted toward the majority that chose $c$, and the record of that accept is then
+lost. A later phase one can read slot $s$ as empty at $\alpha$, and if $\alpha$ is the only acceptor in
+which the old majority and the new one meet, the new leader proposes freely for a slot already
+chosen. Nothing local to $\alpha$ can recover the lost accept, because the only witness to it may be a
+leader holding a vote it has not yet completed a majority with.
+
+*Paxos Made Live* [@chandra2007] proposes that a recovering process act only as a learner until it
+observes a complete instance started after its recovery. That rule does not close the case here: an
+instance can complete with a majority that excludes the recovering process while some leader still
+holds the stale vote. The repository's specification records a schedule that shows it.
+
+The implementation therefore detects lost storage wherever a witness is reachable, and the process
+that lost storage stops.
+
+::: {#alg-handshake}
+| **Implements:** MultiPaxosSynod, the storage handshake (`on_recovery`, `on_hello`, `on_hello_ack`, `witness`).
+| **State:** $\mathit{seen}$, a map from peer to the highest write count received; $\mathit{recovering}$, the set of members yet to answer.
+|
+| **upon event** $\langle \textit{Recovery} \rangle$ **do**
+|     restore state from storage; $\mathit{recovering} := A \setminus \{\mathit{self}\}$
+|     **for all** $q \in \mathit{recovering}$ **do send** $\langle \textit{Hello} \mid \mathit{writes}() \rangle$ **to** $q$
+|     $\triangleright$ *answer no* P1a *or* P2a, *and start no scout, until* $\mathit{recovering} = \emptyset$
+|
+| **upon event** any of $\textit{P1a}$, $\textit{P1b}$, $\textit{P2b}$, $\textit{Applied}$ **carrying** $w$ **from** $q$ **do**
+|     $\mathit{seen}[q] := \max(\mathit{seen}[q], w)$
+|
+| **upon event** $\langle \textit{Hello} \mid w \rangle$ **from** $q$ **do**
+|     **send** $\langle \textit{HelloAck} \mid \mathit{seen}[q] \rangle$ **to** $q$
+|     **if** $\mathit{seen}[q] > w$ **then trigger** $\langle \mathit{sy}, \textit{StorageScopeEnded} \mid q \rangle$
+|     $\mathit{seen}[q] := \max(\mathit{seen}[q], w)$
+|
+| **upon event** $\langle \textit{HelloAck} \mid k \rangle$ **from** $q$ **do**
+|     **if** $k > \mathit{writes}()$ **then** stop; **trigger** $\langle \mathit{sy}, \textit{StorageScopeEnded} \mid \mathit{self} \rangle$; **return**
+|     $\mathit{recovering} := \mathit{recovering} \setminus \{q\}$; **if** $\mathit{recovering} = \emptyset$ **then trigger** $\langle \mathit{sy}, \textit{Recovered} \rangle$
+
+The storage handshake
+:::
+
+Every message a process sends about its own durable state carries the count of writes its store has
+acknowledged at the time: a $\textit{P1a}$ after the round is written, a $\textit{P1b}$ after the
+promise, a $\textit{P2b}$ after the accept, a progress report after whatever the replica wrote. The
+leader that counted a vote therefore holds the count under which the vote was cast. A recovered
+process announces its count to every member, and again whenever a session is established, and every
+member answers with the highest count it has seen from it. A member holding a higher count than the
+one announced has witnessed a write that the announcer no longer has.
+
+::: {#thm-detection}
+## Detection
+Suppose process $p$ recovers having lost an acknowledged write $x$, and some member $q$ of the
+instance received, before $p$'s crash, a message from $p$ carrying a write count at least the count
+after $x$, and has neither crashed since nor lost storage. Then $p$ answers no $\textit{P1a}$ or
+$\textit{P2a}$ in that instance after its recovery, and both $p$ and $q$ indicate
+$\textit{StorageScopeEnded}$ naming $p$.
+:::
+
+::: {.proof}
+Write counts are monotone in the store, so a store that lost $x$ reports, after recovery, a count
+below the count after $x$, at least until it has acknowledged as many new writes. Before answering
+any $\textit{P1a}$ or $\textit{P2a}$, $p$ waits for an answer from every member, $q$ included, and
+announces the count of its store before acknowledging any new write that could be revealed. $q$'s
+$\mathit{seen}[p]$ is at least the count after $x$, which exceeds the announced count. $q$ therefore
+indicates $\textit{StorageScopeEnded}$ for $p$ and answers with its count, and $p$, receiving a count
+above its own, stops and indicates the same.
+:::
+
+The wait is for every member, not a majority, because the sole witness may be the one leader outside
+any majority the recovering process could assemble. Its cost is that a member gone for good keeps a
+recovering process a learner in that instance until a reconfiguration removes the member. That is
+also how a replaced server rejoins: under a new identity, in a new configuration. Swapping an
+identity beneath a fixed configuration would be unsound for the acceptor role, because majorities of
+two different acceptor sets need not intersect. The survey's own answer, in §5, is Cheap Paxos
+[@lamport2004cheap], which "reconfigures the system replacing the suspected acceptor with a fresh
+one", by a command decided in a slot like any other. @sec-reconfiguration implements that answer.
+
+Losing storage is the storage analogue of a session ending, and it is propagated in the same way.
+The Synod instance raises $\textit{StorageScopeEnded}$, the replica raises it again, and the replica
+that lost storage applies nothing further.
+
+### What the handshake cannot detect {#sec-durability-limits}
+
+Two cases fall outside @thm-detection, and in both the error is in the safe direction.
+
+A witness that has itself restarted answers with the count it last wrote. The map $\mathit{seen}$ is
+written only when the Synod record is written for another reason (a promise, a round, a
+watermark), so a witness can under-report what it saw. A lower count under-detects and never
+accuses a process falsely.
+
+A write nobody was told about has no witness. A process that writes its round and crashes before any
+message leaves has lost nothing anyone relied on.
+
+## Every compaction is safe to lose {#sec-durability-compactions}
+
+@sec-defensive-compaction set the obligation: the state before a compaction must be one the protocol
+recovers from correctly, because a lost compaction returns the process to it. The implementation has
+four compactions. We discharge the obligation for each.
+
+::: {#prp-compactions}
+## Safe compactions
+For each compaction in the implementation, the state immediately before it is a state from which
+recovery preserves every property in @mod-synod and @mod-rsm.
+:::
+
+::: {.proof}
+*The Synod watermark.* Losing it returns the acceptor to a lower watermark and to the accepts below
+the new one, which it held. Collection discards what is unnecessary, not what a peer depends on:
+a leader that later learns the lower watermark from this acceptor takes the higher one from another
+member of its majority, or commands slots that are already decided, where @thm-synod-agreement
+forces the decided command. The compaction rewrites only the watermark, copying the rest of the
+record as last written rather than from memory, so the promise and the write counts it carries are
+not reverted.
+
+*A snapshot taken.* Losing it leaves the previous snapshot and the applied entries after it, which
+the replica held and from which recovery rebuilds the same state (@prp-r3).
+
+*The retirement after an installed snapshot.* The installation itself is a write and survives. Losing
+the compaction that follows leaves applied entries below the snapshot, which recovery skips because
+they lie below the snapshot's slot.
+
+*The retirement of a configuration.* Losing it brings back an instance whose slots are all decided
+and below $\mathit{slot\_out}$. The replica proposes nothing to it, since every proposal is routed by
+slot to its owning configuration (@sec-reconfig-safety), and the retirement condition, which still
+holds, retires it again.
+:::
+
+The rule has a converse, which the implementation also observes: anything a peer depends on is a
+write. A promise, an accept, a peer's write count and an installed snapshot are all counted writes,
+and none is ever part of a compaction alone.

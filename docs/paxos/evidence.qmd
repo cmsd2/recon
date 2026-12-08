@@ -1,0 +1,86 @@
+# Evidence {#sec-evidence}
+
+The proofs of Part II establish the protocol's properties for the algorithm as written in this
+document. The code is a separate object, and the repository's standard of evidence for it is the
+deterministic simulator. This chapter describes that standard, the checks that guard it against
+tests that pass for the wrong reason, and the place of each property in the suites.
+
+## The simulator {#sec-evidence-sim}
+
+The simulator in `recon-sim` runs every process of a system in one address space under a virtual
+clock and a seeded random number generator. Its network is a priority queue of scheduled deliveries.
+Each run draws latency, loss, duplication and reordering from the seed, and a test may partition
+processes, break sessions, crash, restart or suspend processes, and inject storage faults: a crash in
+the middle of a write, with the seed deciding whether the write landed; the loss of a compaction
+within the collection delay; and the loss of every write. A failing run is reproduced from its seed,
+and a scenario can be shrunk to a minimal failing schedule.
+
+Properties are asserted over the trace of a run, not over the state of the processes. This choice is
+forced by §4.1: an acceptor overwrites the record of a choice while the choice stands, so a checker
+reading acceptor state cannot see what was chosen. The Synod suite's checker therefore reads what was
+sent and what was indicated, and checks A1, A4 and C1 from the messages and S1 from the decisions.
+
+## Tests that pass for the wrong reason {#sec-evidence-vacuity}
+
+The repository has learned, by finding each case, that a test can pass while proving nothing. Its
+conventions now guard against several kinds.
+
+*Vacuity.* An absence-of-violation property is satisfied by a protocol that does nothing. Every
+property test asserts that the work it checks happened: that a decision was made, that a fault was
+injected before the step that depends on it, that a quiet window was not quiet because the simulator's
+step budget ran out.
+
+*Redundant recovery.* A restarted process can be rebuilt by its own storage, by its peers, or by
+retransmissions in flight at the crash. A durability test that leaves the network up cannot say which
+mechanism it exercised. Durability tests crash a process, drain its in-flight traffic, partition it,
+and only then restart it.
+
+*Sequencing by duration.* A test that waits a guessed duration for a state depends on the latency
+configuration without saying so. Tests sequence by event: they step the simulator one event at a time,
+or dispatch everything due at the current instant without advancing the clock.
+
+## Breaking what a test protects {#sec-evidence-mutation}
+
+The strongest check is to remove the mechanism a test claims to protect and require the test to fail.
+The repository runs two such audits outside its ordinary build, because each rebuilds the crate under
+a feature and runs the suites again.
+
+The *durability audit* discards every write on restart, and requires each registered test to fail. A
+test that still passes was reading the network, not the disk. Thirty-nine tests are registered, among
+them the Multi-Paxos tests that restart a process and the reconfiguration tests that restart a member
+inside or after the window.
+
+The *safety audit* removes one clause of the algorithm under a feature and requires each test
+registered against that clause to fail.
+
+| Feature | Clause removed | Registered tests |
+|---|---|---|
+| `synod-ignore-pmax` | the leader proposes $\mathit{pmax}$ after adoption | 8, including a sweep of seeds |
+| `synod-accept-below-promise` | the acceptor's guard $b \geq \mathit{ballot\_num}$ | 2 |
+| `synod-skip-collected` | both skips below the watermark | 2 |
+| `synod-vote-before-answered` | the wait for every member in the storage handshake | 1 |
+| `synod-rerun-forgets-commanded` | the overlay of $\mathit{commanded}$ when phase one reruns under the same ballot | 1 |
+| `replica-reconfigure-at-once` | the window between a reconfiguration and its effect | 1 |
+
+: Safety mutations. {#tbl-mutations}
+
+The mutation `synod-rerun-forgets-commanded` has a different history from the others. The defect it guards against,
+described in @sec-synod-open-rerun, was found by writing the proof of agreement, not by the audit:
+the code then contained no clause protecting C1 across a rerun of phase one, so no mutation could
+remove it. This is the limit of mutation as evidence. It shows that each clause present is
+necessary, and says nothing about a clause that is absent. A proof attempt asks the complementary
+question, what each step of the argument needs, and the two methods found different things.
+
+## The suites {#sec-evidence-suites}
+
+| Suite | Tests | Covers |
+|---|---|---|
+| `multi_paxos_synod` | 77 | S1 to S4; the departures; retransmission; collection; durability and the handshake; message and write costs |
+| `multi_paxos_replica` | 47 | R1 to R5; duplicates; positions; re-proposal; catch-up; snapshots; recovery; the window's safety argument |
+| `multi_paxos_reconfiguration` | 21 | RC1 to RC5; the four liveness mechanisms; joining and leaving; restart inside the window; cost and send rate |
+
+: The Multi-Paxos suites, with the repair of @sec-synod-open-rerun applied. {#tbl-suites}
+
+Every property in this document names the scope under which it holds, and every scope whose end the
+protocol observes has at least one test in which the simulator drives that end: a session ending, a
+crash and recovery, a lost write, a lost compaction, and a member leaving.

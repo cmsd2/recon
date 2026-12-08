@@ -1,0 +1,317 @@
+# Paxos and Multi-Paxos {#sec-source}
+
+This book assumes that the reader knows the abstractions and notation of Cachin, Guerraoui and
+Rodrigues [@cachin2011] and the Paxos algorithm as Lamport presents it [@lamport1998; @lamport2001].
+It does not assume knowledge of the later papers on which the implementation draws. This chapter
+presents what the implementation takes from them: the reconfigurable multi-decree Paxos of van
+Renesse and Altinbuken [@vanrenesse2015], which the rest of the book calls *the survey*, and the
+liveness analysis of Liu, Chand and Stoller [@liu2019]. The survey's pseudocode is restated here in
+the notation of this book rather than reproduced, and each restatement keeps the survey's control
+flow, so that the departures described in Part II can be read against it.
+
+## A refresher on Paxos {#sec-source-paxos}
+
+This section recalls single-decree Paxos briefly, fixing the definitions on which the proofs of
+Part II rely. It follows *Paxos Made Simple* in substance and the notation of this book in form.
+
+Consensus, as Cachin, Guerraoui and Rodrigues specify it, asks each process to propose a value and
+to decide one. Paxos solves the uniform variant under the assumption that a majority of acceptors is
+correct.
+
+::: {#mod-consensus}
+| **Module:**
+| **Name:** UniformConsensus, **instance** *uc*.
+| **Request:** $\langle \mathit{uc}, \textit{Propose} \mid v \rangle$: proposes value $v$.
+| **Indication:** $\langle \mathit{uc}, \textit{Decide} \mid v \rangle$: outputs a decided value $v$.
+| **Properties:**
+| UC1 (*Termination*): every correct process eventually decides some value.
+| UC2 (*Validity*): if a process decides $v$, then $v$ was proposed by some process.
+| UC3 (*Integrity*): no process decides twice.
+| UC4 (*Uniform agreement*): no two processes decide differently.
+
+Uniform consensus, as in Cachin, Guerraoui and Rodrigues
+:::
+
+Paxos separates the safety of this module from its liveness. UC2 to UC4 hold in every execution;
+UC1 holds only once a single proposer is left to run undisturbed, which needs an assumption about
+timing. Multi-Paxos keeps the same separation: S1 and S2 of @mod-synod are UC4 and UC2 for each
+slot, and S3 is UC1 under the condition that $\Omega$ settles.
+
+::: {#def-quorum}
+## Majority
+For a set of acceptors $A$, a *majority* is any $Q \subseteq A$ with $|Q| > |A|/2$. Any two
+majorities of the same set intersect.
+:::
+
+::: {#def-ballot}
+## Ballot
+A *ballot* is an element of a totally ordered set, each owned by exactly one proposer, so that no
+two proposers issue the same ballot. Lamport calls it a proposal number.
+:::
+
+A proposer runs a ballot $b$ in two phases.
+
+1. **Phase 1.** It sends $\textit{1a}(b)$ to the acceptors. An acceptor whose promise is below $b$
+   raises its promise to $b$, which commits it never to accept a ballot below $b$, and answers
+   $\textit{1b}(b, x)$, where $x$ is the highest-ballot proposal it has accepted, if any.
+2. **Phase 2.** Once a majority has answered, the proposer selects a value: the value of the
+   highest-ballot proposal among the answers if there is one, and otherwise any value it likes. It
+   sends $\textit{2a}(b, v)$, and an acceptor whose promise does not exceed $b$ accepts $(b, v)$ and
+   answers $\textit{2b}(b)$.
+
+::: {#def-chosen}
+## Chosen
+A value $v$ is *chosen at ballot $b$* when a majority of acceptors has accepted $(b, v)$. A value is
+*chosen* if it is chosen at some ballot.
+:::
+
+The rule for selecting a value in phase 2 is the whole of the safety argument. Lamport states it as
+an invariant, his P2c: whenever a proposer issues $(b, v)$, there is a majority $S$ such that either
+no acceptor in $S$ has accepted a ballot below $b$, or $v$ is the value of the highest ballot below
+$b$ accepted by an acceptor of $S$. The majority that answered phase 1 serves as $S$, because each of
+its members promised not to accept below $b$ after answering. If $v$ is chosen at $b_0$, every
+higher ballot's phase-1 majority intersects the majority that chose it, so by induction over ballots
+every later ballot proposes $v$. Two values chosen at different ballots are therefore equal, which
+is UC4. @thm-synod-agreement is this argument, extended to many slots and to the departures of the
+implementation.
+
+The phase-2 value is fixed by what a majority reports, and nothing else. A proposer that issued
+two different values under one ballot would break the argument: each could be chosen by a
+different majority, both at the same ballot, and the induction says nothing about ballots that tie.
+Lamport's presentation rules this out by having each proposer issue each ballot once. The survey
+states it as C1, below, and @sec-synod-open-rerun describes what happens when an implementation
+reissues a ballot.
+
+## From Lamport's roles to the survey's {#sec-source-roles}
+
+*Paxos Made Simple* describes three roles, proposers, acceptors and learners, and a consensus
+instance in two phases: a proposer obtains promises from a majority for a proposal number
+(phase 1), then asks a majority to accept a value (phase 2), and the value is chosen once a
+majority has accepted it. Its final section builds a replicated state machine from a sequence of
+such instances, with a distinguished proposer that runs phase 1 once for every instance at the
+same time, and then only phase 2 for each command.
+
+The survey makes that construction precise. It splits Lamport's proposer into a long-lived
+*leader* and two short-lived helpers, and it gives the state machine its own role, the *replica*.
+@tbl-roles relates the vocabularies.
+
+| *Paxos Made Simple* | The survey | This book and the code |
+|---|---|---|
+| a consensus instance in the sequence | a *slot* | a slot |
+| proposal number | *ballot* $(r, \lambda)$, ordered lexicographically | a ballot |
+| accepted proposal of an instance | *pvalue* $\langle b, s, c \rangle$ | a pvalue |
+| distinguished proposer | *leader* | the leader role of the Synod protocol |
+| phase 1 run for all instances at once | a *scout*, with messages *p1a* and *p1b* | the scout, a field of the leader |
+| phase 2 for one instance | a *commander*, with messages *p2a* and *p2b* | a commander, an entry of the leader's map |
+| acceptor | *acceptor* | the acceptor role of the Synod protocol |
+| learner, and the state machine | *replica* | the replica |
+| client request | a *command* $\langle \kappa, \mathit{cid}, \mathit{op} \rangle$ | a command |
+
+: Roles and terms in Lamport's presentation, the survey and this book. {#tbl-roles}
+
+The survey calls the acceptors, scouts, commanders and leaders together the *Synod protocol*,
+Lamport's name for single-decree Paxos, extended here to many slots. Two operators recur. For a set
+of pvalues $P$, $\mathit{pmax}(P)$ maps each slot mentioned in $P$ to the command of the pvalue with
+the highest ballot for that slot. For two maps from slot to command, $x \lhd y$ is $y$ together with
+every entry of $x$ whose slot $y$ does not mention.
+
+## The survey's algorithm, restated {#sec-source-algorithm}
+
+The survey writes each role as a process that loops over the messages it receives, and creates
+scouts and commanders as threads. Algorithms @alg-survey-acceptor to @alg-survey-replica restate
+those processes as event handlers.
+
+::: {#alg-survey-acceptor}
+| **State:** $\mathit{ballot\_num} := \bot$; $\mathit{accepted} := \emptyset$, a set of pvalues.
+|
+| **upon event** $\langle \textit{p1a} \mid b \rangle$ **from** $\lambda$ **do**
+|     **if** $b > \mathit{ballot\_num}$ **then** $\mathit{ballot\_num} := b$
+|     **send** $\langle \textit{p1b} \mid \mathit{ballot\_num}, \mathit{accepted} \rangle$ **to** $\lambda$
+|
+| **upon event** $\langle \textit{p2a} \mid \langle b, s, c \rangle \rangle$ **from** $\lambda$ **do**
+|     **if** $b = \mathit{ballot\_num}$ **then** $\mathit{accepted} := \mathit{accepted} \cup \{\langle b, s, c \rangle\}$
+|     **send** $\langle \textit{p2b} \mid \mathit{ballot\_num} \rangle$ **to** $\lambda$
+
+The survey's acceptor (its Figure 4), restated
+:::
+
+A scout runs phase 1 for one ballot on behalf of a leader, and a commander runs phase 2 for one
+pvalue. Each waits for a majority, and each gives up and reports a *preemption* as soon as an
+acceptor answers with a different ballot.
+
+::: {#alg-survey-scout}
+| **Scout**$(\lambda, A, b)$, a thread created by leader $\lambda$:
+|     $\mathit{waitfor} := A$; $\mathit{pvalues} := \emptyset$; **for all** $\alpha \in A$ **do send** $\langle \textit{p1a} \mid b \rangle$ **to** $\alpha$
+|     **upon event** $\langle \textit{p1b} \mid b', r \rangle$ **from** $\alpha$ **do**
+|         **if** $b' = b$ **then**
+|             $\mathit{pvalues} := \mathit{pvalues} \cup r$; $\mathit{waitfor} := \mathit{waitfor} \setminus \{\alpha\}$
+|             **if** $|\mathit{waitfor}| < |A|/2$ **then send** $\langle \textit{adopted} \mid b, \mathit{pvalues} \rangle$ **to** $\lambda$; **exit**
+|         **else send** $\langle \textit{preempted} \mid b' \rangle$ **to** $\lambda$; **exit**
+|
+| **Commander**$(\lambda, A, R, \langle b, s, c \rangle)$, a thread created by leader $\lambda$:
+|     $\mathit{waitfor} := A$; **for all** $\alpha \in A$ **do send** $\langle \textit{p2a} \mid \langle b, s, c \rangle \rangle$ **to** $\alpha$
+|     **upon event** $\langle \textit{p2b} \mid b' \rangle$ **from** $\alpha$ **do**
+|         **if** $b' = b$ **then**
+|             $\mathit{waitfor} := \mathit{waitfor} \setminus \{\alpha\}$
+|             **if** $|\mathit{waitfor}| < |A|/2$ **then for all** $\rho \in R$ **do send** $\langle \textit{decision} \mid s, c \rangle$ **to** $\rho$; **exit**
+|         **else send** $\langle \textit{preempted} \mid b' \rangle$ **to** $\lambda$; **exit**
+
+The survey's scout and commander (its Figure 6), restated
+:::
+
+A thread receives only the replies to the requests it sent, so a $\textit{p2b}$ needs no slot and a
+reply never reaches a thread other than the one that asked. @sec-synod-structure explains what
+changes when the threads become fields of the leader.
+
+::: {#alg-survey-leader}
+| **State:** $\mathit{ballot\_num} := (0, \mathit{self})$; $\mathit{active} := \mathit{false}$; $\mathit{proposals} := \emptyset$, a map from slot to command.
+|
+| **upon event** $\langle \textit{Init} \rangle$ **do** create **Scout**$(\mathit{self}, A, \mathit{ballot\_num})$
+|
+| **upon event** $\langle \textit{propose} \mid s, c \rangle$ **do**
+|     **if** $s \notin \mathit{proposals}$ **then**
+|         $\mathit{proposals}[s] := c$; **if** $\mathit{active}$ **then** create **Commander**$(\mathit{self}, A, R, \langle \mathit{ballot\_num}, s, c \rangle)$
+|
+| **upon event** $\langle \textit{adopted} \mid \mathit{ballot\_num}, \mathit{pvals} \rangle$ **do**
+|     $\mathit{proposals} := \mathit{proposals} \lhd \mathit{pmax}(\mathit{pvals})$
+|     **for all** $\langle s, c \rangle \in \mathit{proposals}$ **do** create **Commander**$(\mathit{self}, A, R, \langle \mathit{ballot\_num}, s, c \rangle)$
+|     $\mathit{active} := \mathit{true}$
+|
+| **upon event** $\langle \textit{preempted} \mid (r', \lambda') \rangle$ **do**
+|     **if** $(r', \lambda') > \mathit{ballot\_num}$ **then**
+|         $\mathit{active} := \mathit{false}$; $\mathit{ballot\_num} := (r' + 1, \mathit{self})$; create **Scout**$(\mathit{self}, A, \mathit{ballot\_num})$
+
+The survey's leader (its Figure 7), restated
+:::
+
+The replica assigns commands to slots and applies decisions in slot order. It keeps two positions:
+$\mathit{slot\_in}$, the next slot it will propose for, and $\mathit{slot\_out}$, the next it will apply.
+It proposes only for slots below $\mathit{slot\_out} + \mathit{WINDOW}$, for the reason given in
+@sec-source-reconfig.
+
+::: {#alg-survey-replica}
+| **State:** $\mathit{state} := \mathit{initial}$; $\mathit{slot\_in} := 1$; $\mathit{slot\_out} := 1$; $\mathit{requests}$, $\mathit{proposals}$, $\mathit{decisions} := \emptyset$; $\mathit{leaders}$.
+|
+| **upon event** $\langle \textit{request} \mid c \rangle$ **do** $\mathit{requests} := \mathit{requests} \cup \{c\}$; *propose*
+|
+| **upon event** $\langle \textit{decision} \mid s, c \rangle$ **do**
+|     $\mathit{decisions} := \mathit{decisions} \cup \{\langle s, c \rangle\}$
+|     **while** some $\langle \mathit{slot\_out}, c' \rangle \in \mathit{decisions}$ **do**
+|         **if** some $\langle \mathit{slot\_out}, c'' \rangle \in \mathit{proposals}$ **then**
+|             remove it from $\mathit{proposals}$; **if** $c'' \neq c'$ **then** $\mathit{requests} := \mathit{requests} \cup \{c''\}$
+|         *perform*$(c')$
+|     *propose*
+|
+| **procedure** *propose* **is**
+|     **while** $\mathit{slot\_in} < \mathit{slot\_out} + \mathit{WINDOW}$ **and** $\mathit{requests} \neq \emptyset$ **do**
+|         **if** the decision for $\mathit{slot\_in} - \mathit{WINDOW}$ is a reconfiguration **then** $\mathit{leaders} :=$ its leaders
+|         **if** $\mathit{slot\_in}$ has no decision **then**
+|             take some $c$ from $\mathit{requests}$; $\mathit{proposals} := \mathit{proposals} \cup \{\langle \mathit{slot\_in}, c \rangle\}$
+|             **for all** $\lambda \in \mathit{leaders}$ **do send** $\langle \textit{propose} \mid \mathit{slot\_in}, c \rangle$ **to** $\lambda$
+|         $\mathit{slot\_in} := \mathit{slot\_in} + 1$
+|
+| **procedure** *perform*$(c = \langle \kappa, \mathit{cid}, \mathit{op} \rangle)$ **is**
+|     **if** $c$ was decided at some slot below $\mathit{slot\_out}$, **or** $\mathit{op}$ is a reconfiguration, **then** $\mathit{slot\_out} := \mathit{slot\_out} + 1$
+|     **else** $\langle \mathit{next}, \mathit{result} \rangle := \mathit{op}(\mathit{state})$; atomically $\mathit{state} := \mathit{next}$ and $\mathit{slot\_out} := \mathit{slot\_out} + 1$; **send** $\langle \textit{response} \mid \mathit{cid}, \mathit{result} \rangle$ **to** $\kappa$
+
+The survey's replica (its Figure 1), restated
+:::
+
+## The survey's invariants {#sec-source-invariants}
+
+The survey argues safety through invariants on each role. @tbl-invariants restates them. Part II
+refers to them by these names.
+
+| Name | Statement |
+|---|---|
+| R1 | No two replicas hold different commands as decided for the same slot. |
+| R2 | A replica holds a decision for every slot below its $\mathit{slot\_out}$. |
+| R3 | A replica's state is the result of applying the decided commands below $\mathit{slot\_out}$ to the initial state, in slot order. |
+| R4 | A replica's $\mathit{slot\_out}$ never decreases. |
+| R5 | A replica proposes only for slots whose configuration it knows: $\mathit{slot\_in} < \mathit{slot\_out} + \mathit{WINDOW}$. |
+| A1 | An acceptor adopts only strictly increasing ballots. |
+| A2 | An acceptor accepts $\langle b, s, c \rangle$ only if $b$ equals its current ballot. |
+| A3 | An acceptor never removes a pvalue it has accepted. The survey relaxes this in §4. |
+| A4 | Two acceptors that have accepted pvalues with the same ballot and slot accepted the same command. |
+| A5 | If a majority of acceptors have accepted $\langle b, s, c \rangle$, then any pvalue $\langle b', s, c' \rangle$ with $b' > b$ accepted by any acceptor has $c' = c$. |
+| C1 | For any ballot and slot, at most one command is selected, and at most one commander is created for them. |
+| C2 | If a majority of acceptors have accepted $\langle b, s, c \rangle$, then any commander created for $\langle b', s, c' \rangle$ with $b' > b$ has $c' = c$. |
+
+: The survey's invariants, restated. {#tbl-invariants}
+
+C1 implies A4, since the commander is the only source of $\textit{p2a}$ messages. A5 follows from C2,
+and R1 from A5. The leader maintains C2 by proposing $\mathit{pmax}$ of what a majority reported in
+phase 1, which is the step Lamport's proof of Paxos rests on. Because any two majorities intersect,
+an acceptor in the majority of phase 1 has accepted whatever a previous ballot chose.
+
+## Liveness in the survey {#sec-source-liveness}
+
+The survey's §3 observes that the protocol above guarantees no progress: two leaders can preempt
+each other indefinitely, each starting a scout with a higher ballot after the other's preemption,
+even when nothing fails. Its remedy is for a preempted leader to monitor the leader that preempted
+it, pinging it periodically, and to start a new scout only once that leader appears to have failed,
+with a timeout that grows and shrinks according to whether the wait proved necessary. The survey
+notes that this is failure detection. @sec-synod-departures explains why the implementation uses
+an eventual leader detector instead.
+
+## The survey's practical refinements {#sec-source-refinements}
+
+The survey's §4 begins by observing that the protocol as described is not practical, and gives four
+refinements, each of which the implementation applies.
+
+- **§4.1, state reduction.** A leader needs, from phase 1, only the highest-ballot pvalue for each
+  slot. An acceptor can therefore keep one pvalue per slot, the most recent, in place of every
+  pvalue it has ever accepted. This relaxes A3. A chosen command can then outlive every record that
+  a majority accepted it, and agreement still holds, because every later ballot read the maximum
+  from a majority (@sec-synod-departures).
+- **§4.2, garbage collection.** Once $f + 1$ replicas have learned the decision for a slot, leaders
+  and acceptors no longer need any state for it, because replicas can learn decisions, and the
+  state resulting from them, from one another. Each replica reports its progress, and state below
+  the slot that $f + 1$ replicas have passed is discarded. A $\textit{p1b}$ must then carry the
+  acceptor's collection point, so that a leader does not mistake a forgotten slot for an empty one.
+  A replica's record of past decisions, which it uses to filter duplicates, is different: the
+  survey suggests keeping it only for a limited time.
+- **§4.3, durable state.** Paxos tolerates a minority of acceptors failing. Keeping acceptor and
+  replica state on disk allows a process that loses power to return, and the survey classifies such
+  a process as slow rather than crashed. Only a process whose disk fails counts as crashed.
+- **§4.4, colocation.** A deployment runs a replica, a leader and an acceptor on each machine. A
+  replica then sends each proposal to its local leader, which forwards it to the leader it monitors
+  when it is not itself active.
+
+## Reconfiguration in the survey {#sec-source-reconfig}
+
+The survey changes the set of leaders by a command. A reconfiguration decided in slot $s$ takes
+effect at slot $s + \mathit{WINDOW}$. A replica proposes only below $\mathit{slot\_out} + \mathit{WINDOW}$
+(R5), so when it proposes for a slot it has already applied every reconfiguration that could govern
+that slot, and every replica agrees on which leaders a slot belongs to. In the survey the acceptors
+stay fixed. Liu, Chand and Stoller observe that new leaders can be given new acceptors as well, and
+@sec-reconfiguration builds on that observation. For replacing a failed acceptor, the survey's §5
+points to Cheap Paxos [@lamport2004cheap], which replaces it by a reconfiguration decided in a slot.
+
+## What Liu, Chand and Stoller found {#sec-source-liu}
+
+Liu, Chand and Stoller specify the survey's algorithm in DistAlgo, an executable language for
+distributed algorithms, and check its safety in TLA+. They report four ways the algorithm can stop
+making progress when messages can be lost, which the survey's pseudocode does not consider, and
+one further issue in the acceptor. This repository's network loses messages at the end of each
+session, so all five arise.
+
+| Where | Lost message | Consequence in the survey's algorithm |
+|---|---|---|
+| scout | a *p1a* | no majority and no preemption arrive, so the scout waits for ever |
+| commander | a *p2b* | the commander never reaches a majority, so the slot is never decided |
+| commander | a *preempted* | the leader stays active under a ballot a majority has abandoned, sending *p2a* that can never succeed |
+| replica | a *decision* | $\mathit{slot\_out}$ stops, the window fills, and the replica proposes nothing more |
+
+: Liu, Chand and Stoller's liveness violations. {#tbl-liu}
+
+The acceptor issue they name *useless replies*. An acceptor that receives a *p2a* for a ballot above
+its own, without having seen that ballot's *p1a*, refuses it under A2 and replies with its own
+lower ballot. The commander reads the reply as a preemption and exits, the leader ignores the
+preemption because its ballot is lower, and nobody resends. Their repair is the condition of the
+survey's 2011 predecessor [@vanrenesse2011]: accept when $b \geq \mathit{ballot\_num}$, adopting $b$.
+
+Their repairs for the four violations are timeouts: restart phase 1 when a scout or commander has
+waited too long, and have a replica propose again for a slot whose decision has not arrived, with a
+leader that knows the decision answering with it. @sec-synod and @sec-replica describe how the
+implementation applies each.

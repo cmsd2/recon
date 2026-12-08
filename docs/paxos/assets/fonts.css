@@ -1,0 +1,7 @@
+/* Latin Modern, the OpenType Computer Modern, from TeX Live (GUST Font License: fonts/GUST-FONT-LICENSE.txt). */
+@font-face { font-family: "Latin Modern Roman"; src: url("../fonts/lmroman10-regular.otf") format("opentype"); font-weight: normal; font-style: normal; }
+@font-face { font-family: "Latin Modern Roman"; src: url("../fonts/lmroman10-italic.otf") format("opentype"); font-weight: normal; font-style: italic; }
+@font-face { font-family: "Latin Modern Roman"; src: url("../fonts/lmroman10-bold.otf") format("opentype"); font-weight: bold; font-style: normal; }
+@font-face { font-family: "Latin Modern Roman"; src: url("../fonts/lmroman10-bolditalic.otf") format("opentype"); font-weight: bold; font-style: italic; }
+@font-face { font-family: "Latin Modern Roman Caps"; src: url("../fonts/lmromancaps10-regular.otf") format("opentype"); }
+@font-face { font-family: "Latin Modern Mono"; src: url("../fonts/lmmono10-regular.otf") format("opentype"); }

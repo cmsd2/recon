@@ -1,0 +1,85 @@
+project:
+  type: book
+  output-dir: _book
+
+book:
+  title: "Multi-Paxos in recon"
+  subtitle: "Specification, algorithms and correctness of a reconfigurable, fail-recovery replicated state machine"
+  author: "Chris Dawes"
+  date: "2026-12-08"
+  date-format: "D MMMM YYYY"
+  chapters:
+    - index.qmd
+    - part: "Foundations"
+      chapters:
+        - model.qmd
+        - survey.qmd
+        - architecture.qmd
+    - part: "The protocol"
+      chapters:
+        - synod.qmd
+        - replica.qmd
+        - durability.qmd
+        - reconfiguration.qmd
+    - part: "Assessment"
+      chapters:
+        - resources.qmd
+        - evidence.qmd
+    - references.qmd
+  appendices:
+    - decisions.qmd
+    - notation.qmd
+  output-file: multi-paxos
+  downloads: [pdf]
+  site-url: https://cmsd2.github.io/recon/book/
+  repo-url: https://github.com/cmsd2/recon
+  page-navigation: true
+  search: true
+  reader-mode: false
+
+bibliography: references.bib
+link-citations: true
+
+crossref:
+  custom:
+    - kind: float
+      key: alg
+      reference-prefix: Algorithm
+      caption-prefix: Algorithm
+      caption-location: top
+      latex-env: algorithmfloat
+    - kind: float
+      key: mod
+      reference-prefix: Module
+      caption-prefix: Module
+      caption-location: top
+      latex-env: modulefloat
+
+number-sections: true
+number-depth: 2
+
+format:
+  html:
+    theme: [default, assets/academic.scss]
+    css: assets/fonts.css
+    toc: true
+    toc-depth: 3
+    html-math-method: mathjax
+    fig-cap-location: bottom
+    code-copy: false
+    anchor-sections: false
+    smooth-scroll: false
+  pdf:
+    documentclass: scrbook
+    classoption: [oneside, 11pt, openany]
+    papersize: a4
+    pdf-engine: lualatex
+    toc: true
+    toc-depth: 2
+    colorlinks: false
+    include-in-header: assets/preamble.tex
+    geometry:
+      - top=30mm
+      - bottom=30mm
+      - left=32mm
+      - right=32mm

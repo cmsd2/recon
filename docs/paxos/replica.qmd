@@ -1,0 +1,342 @@
+# The replica {#sec-replica}
+
+The replica turns the Synod protocol's per-slot decisions into a replicated state machine. It
+assigns each submitted command to a slot, applies decided commands to the application's state
+machine in slot order, filters commands decided more than once, and recovers slots whose decisions
+it missed. It is Figure 1 of the survey, with the application state as a type parameter, the
+reconfiguration branch implemented (@sec-reconfiguration), and the replica's half of the fourth
+liveness repair of Liu, Chand and Stoller.
+
+## Specification {#sec-replica-spec}
+
+The application sees the replica through a port. A *position* counts application commands applied;
+a slot counts every decided command, including no-ops, reconfigurations and duplicates, so the two
+differ and are distinct types (@sec-replica-positions).
+
+::: {#mod-rsm}
+| **Module:**
+| **Name:** ReplicatedStateMachine, **instance** *rsm*, over a state machine $M$.
+| **Request:** $\langle \mathit{rsm}, \textit{Submit} \mid v \rangle$: submits application operation $v$.
+| **Request:** $\langle \mathit{rsm}, \textit{Reconfigure} \mid S \rangle$: proposes that the membership become the set $S$.
+| **Indication:** $\langle \mathit{rsm}, \textit{Applied} \mid i, \kappa, v, o \rangle$: operation $v$, submitted by $\kappa$, is applied at position $i$ with output $o$.
+| **Indication:** $\langle \mathit{rsm}, \textit{Installed} \mid i, x \rangle$: a snapshot was installed; every position below $i$ is reflected in the state, and $x$ is the machine's report of the jump.
+| **Indication:** $\langle \mathit{rsm}, \textit{Configured} \mid e, S \rangle$: the configuration of epoch $e$, with members $S$, takes effect.
+| **Indication:** $\langle \mathit{rsm}, \textit{Left} \mid e \rangle$: this process is a member of no configuration it serves, the last being $e$.
+| **Indication:** $\langle \mathit{rsm}, \textit{StorageScopeEnded} \mid q \rangle$: process $q$ lost an acknowledged write (@sec-durability).
+| **Indication:** $\langle \mathit{rsm}, \textit{Boundary} \mid \beta \rangle$: a session with a peer ended or began.
+| **Properties:**
+| RSM1 [*always*] (*Total order*): if two processes indicate $\textit{Applied}$ at position $i$, they indicate the same operation, from the same submitter.
+| RSM2 [*always*] (*No creation*): if $\textit{Applied} \mid i, \kappa, v, o$ is indicated, then $\kappa$ submitted $v$.
+| RSM3 [*always*] (*Determinism*): every process applies the operations at positions below $i$ in position order, so each process's state after position $i$ is the same.
+| RSM4 [*retention*] (*No duplication*): a submitted operation is applied at most once, provided every slot that decides it lies within $\mathit{RETAIN}$ slots of the first.
+| RSM5 [*Ω settles*] (*Termination*): an operation submitted by a correct process that remains a member is eventually applied at every correct process that remains a member.
+
+Interface and properties of the replicated state machine
+:::
+
+The replica's own indication for an applied operation is named $\textit{Ordered}$; the port
+classifies it as $\textit{Applied}$. For a log machine, which records the sequence and takes no
+snapshot, the replica also satisfies a narrower port, the *total-order log*, and reports every
+position through $\textit{Ordered}$.
+
+The properties carry the replica's scopes. RSM1 to RSM3 hold *always*, provided no process loses
+storage. RSM4 holds within a retention window measured in slots: §4.2 accepts this weakening for the
+duplicate filter explicitly, and @sec-replica-duplicates gives the bound. RSM5 depends on $\Omega$,
+on a majority of each configuration being correct, and on the requester remaining a member long
+enough. Every indication of the Synod protocol that reports the end of a scope is propagated, so
+the replica adds $\textit{StorageScopeEnded}$ and the session events to its own interface, and adds
+$\textit{Left}$ for the end of its own membership.
+
+## The source {#sec-replica-source}
+
+@alg-survey-replica restates the survey's replica, its Figure 1, which this module implements. The
+survey states five invariants of the replica, R1 to R5 (@tbl-invariants), which
+@sec-replica-invariants proves for the implementation.
+
+## Algorithm {#sec-replica-algorithm}
+
+@alg-replica-propose gives the path from a submission to a proposal. The replica keeps requests in
+a queue, where the figure picks any member of a set, so that no request is passed over while later
+ones are proposed. A command is a triple of the submitting process, a request identifier and an
+operation; the identifier pairs the process's incarnation with a counter (@sec-durability-cid).
+
+::: {#alg-replica-propose}
+| **Implements:** MultiPaxosReplica, submission and proposal (`submit`, `transfer`, `pump`).
+| **State:** $\mathit{slot\_in} := 1$; $\mathit{slot\_out} := 1$; $\mathit{requests}$, a queue; $\mathit{proposals}$, $\mathit{decisions}$, maps from slot to command; $\mathit{proposed\_at}$, a map from slot to time.
+|
+| **upon event** $\langle \mathit{rsm}, \textit{Submit} \mid v \rangle$ **do**
+|     append $\langle \mathit{self}, \mathit{cid}, \textit{App}(v) \rangle$ to $\mathit{requests}$, with a fresh $\mathit{cid}$; *transfer*
+|
+| **procedure** *transfer* **is**
+|     $\mathit{slot\_in} := \max(\mathit{slot\_in}, \mathit{slot\_out})$
+|     **while** $\mathit{requests} \neq \emptyset \wedge \mathit{slot\_in} < \mathit{slot\_out} + \mathit{WINDOW}$ **do**
+|         $C :=$ the configuration owning $\mathit{slot\_in}$; **if** none is known, or this process has no instance for it, **then break**
+|         **if** $\mathit{slot\_in} \notin \mathit{decisions} \wedge \mathit{slot\_in} \notin \mathit{proposals}$ **then**
+|             $c :=$ *dequeue*($\mathit{requests}$); $\mathit{proposals}[\mathit{slot\_in}] := c$; $\mathit{proposed\_at}[\mathit{slot\_in}] := \mathit{now}$
+|             **trigger** $\langle \mathit{sy}_C, \textit{Propose} \mid \mathit{slot\_in}, c \rangle$
+|         $\mathit{slot\_in} := \mathit{slot\_in} + 1$
+
+Submission and proposal
+:::
+
+The replica proposes to the Synod instance of the configuration that owns the slot, and that
+instance's local leader commands or forwards it. The figure's broadcast to every leader becomes a
+call into one child, by the colocation of §4.4.
+
+@alg-replica-decide gives the handling of decisions. A decision is stored; then every decided slot
+from $\mathit{slot\_out}$ upwards is performed in order. A proposal of this replica's that lost its
+slot to a different command returns to the queue, unless it was a no-op.
+
+::: {#alg-replica-decide}
+| **Implements:** MultiPaxosReplica, decisions (`decided`, `drain`, `perform`).
+| **State:** $\mathit{performed}$, the set of commands decided below $\mathit{slot\_out}$ within the retention window; $\mathit{machine}$; $\mathit{positions} := 0$.
+|
+| **upon event** $\langle \mathit{sy}_C, \textit{Decision} \mid s, c \rangle$ **such that** $s \geq \mathit{slot\_out}$ **do**
+|     **if** $s \notin \mathit{decisions}$ **then** $\mathit{decisions}[s] := c$
+|     **while** $\mathit{slot\_out} \in \mathit{decisions}$ **do**
+|         $c' := \mathit{decisions}[\mathit{slot\_out}]$
+|         **if** $\mathit{slot\_out} \in \mathit{proposals}$ **then**
+|             $c'' :=$ remove $\mathit{proposals}[\mathit{slot\_out}]$; **if** $c'' \neq c' \wedge c''$ is not a no-op **then** append $c''$ to $\mathit{requests}$
+|         *perform*($c'$)
+|     discard decisions more than $\mathit{RETAIN}$ slots below $\mathit{slot\_out}$; *retire* (@sec-reconfig-algorithm); *transfer*
+|
+| **procedure** *perform*($c = \langle \kappa, \mathit{cid}, \mathit{op} \rangle$) **is**
+|     **if** $c \in \mathit{performed}$ **then** $\mathit{slot\_out} := \mathit{slot\_out} + 1$; **return**
+|     *append* $\textit{Applied}(\mathit{slot\_out}, c)$; $\mathit{performed} := \mathit{performed} \cup \{c\}$
+|     **case** $\mathit{op}$ **of**
+|         $\textit{App}(v)$: $o := \mathit{machine}.\mathit{apply}(\kappa, v)$; **trigger** $\langle \mathit{rsm}, \textit{Ordered} \mid \mathit{positions}, \kappa, v, o \rangle$; $\mathit{positions} := \mathit{positions} + 1$
+|         $\textit{Reconfigure}(S)$: add $(e + 1, S)$ to the schedule, owning slots from $\mathit{slot\_out} + \mathit{WINDOW}$ (@sec-reconfiguration)
+|         $\textit{Noop}$: nothing
+|     $\mathit{slot\_out} := \mathit{slot\_out} + 1$; take a snapshot if one is due (@sec-replica-snapshots)
+
+Decisions and their application
+:::
+
+The figure's test for a duplicate, $\exists s < \mathit{slot\_out} : \langle s, c \rangle \in
+\mathit{decisions}$, scans every decision below $\mathit{slot\_out}$. The set $\mathit{performed}$ is
+exactly that set, because *perform* runs once per slot in slot order, so membership answers the same
+question in logarithmic time. The append of the applied entry precedes the $\textit{Ordered}$ that
+reveals it.
+
+@alg-replica-sweep gives the periodic work. The replica reports its progress to the Synod instances,
+flushes the reconfiguration window with no-ops if it is responsible for doing so, proposes again for
+every slot whose proposal has gone unanswered for $\delta_{\mathit{repropose}}$, and asks a peer for
+missing decisions when it detects a gap.
+
+::: {#alg-replica-sweep}
+| **Implements:** MultiPaxosReplica, the sweep (`on_timer`, `maybe_report`, `flush`, `resweep`).
+| **Parameters:** $\delta_{\mathit{sweep}}$, $\delta_{\mathit{report}}$, $\delta_{\mathit{repropose}}$.
+|
+| **upon event** $\langle \textit{Timeout} \rangle$ **do**  $\triangleright$ *every* $\delta_{\mathit{sweep}}$
+|     **if** $\delta_{\mathit{report}}$ has passed since the last report **then for all** instances $C$ **do trigger** $\langle \mathit{sy}_C, \textit{Applied} \mid \mathit{slot\_out} \rangle$
+|     *flush* (@sec-reconfig-flush)
+|     **for all** $s \in \mathit{proposals}$ **with** $s \notin \mathit{decisions}$ **and** $\mathit{proposed\_at}[s] + \delta_{\mathit{repropose}} \leq \mathit{now}$ **do**
+|         $\mathit{proposed\_at}[s] := \mathit{now}$; **trigger** $\langle \mathit{sy}_{C(s)}, \textit{Propose} \mid s, \mathit{proposals}[s] \rangle$
+|     **if** $\mathit{slot\_out} \notin \mathit{decisions} \wedge \exists s > \mathit{slot\_out} : s \in \mathit{decisions}$ **then** $\mathit{catching\_up} := \mathit{true}$
+|     **if** $\mathit{catching\_up}$ **then trigger** $\langle \mathit{sy}_{\mathit{newest}}, \textit{CatchUp} \mid \mathit{slot\_out} \rangle$
+|
+| **upon event** $\langle \mathit{sy}_C, \textit{Collected} \mid s \rangle$ **do** **trigger** $\langle \mathit{sy}_C, \textit{CatchUp} \mid s \rangle$
+|
+| **upon event** $\langle \mathit{sy}_C, \textit{CatchUpWanted} \mid q, s \rangle$ **do**
+|     **if** $s$ is below every decision this replica holds **and** below $\mathit{slot\_out}$ **then**
+|         **trigger** $\langle \mathit{sy}_C, \textit{Ship} \mid q, \mathit{snapshot} \rangle$; $s := \mathit{slot\_out}$
+|     **for all** $(t, c) \in \mathit{decisions}$ **with** $t \geq s$ **do trigger** $\langle \mathit{sy}_C, \textit{Teach} \mid q, t, c \rangle$
+
+The sweep, and catching up
+:::
+
+### Proposing again for the same slot {#sec-replica-repropose}
+
+Figure 1 acts only on messages that arrive. If the decision for a slot never arrives,
+$\mathit{slot\_out}$ stops, the window fills, $\mathit{slot\_in}$ stops, and the replica makes no
+further progress. This is the fourth liveness violation of Liu, Chand and Stoller. Its repair has two
+halves. The replica proposes the same command again, *for the same slot*, after
+$\delta_{\mathit{repropose}}$; and a leader that has seen the slot decided answers with the decision
+(@sec-synod-colocation). Proposing into a new slot instead would leave the old slot unfilled, which
+is the condition being repaired.
+
+The replica does not try to determine why the decision has not come. The proposal may have been
+forwarded to a leader that crashed, the decision may have been lost at a session ending, or
+consensus may still be running. A repeated proposal is safe in each case. Where the slot is open,
+the leader's guard $s \notin \mathit{proposals}$ drops the repeat; where the proposal was lost, the
+repeat is the first the leader hears of it; where the slot is decided, the leader answers. The
+threshold can therefore be generous without risk to safety. What it cannot be is absent.
+
+### Detecting a gap
+
+A replica that holds a decision above $\mathit{slot\_out}$ but none for $\mathit{slot\_out}$ itself has
+missed a decision. Within one configuration, the next leader's phase one would eventually recover
+the slot, and the re-proposal would reach a leader that knows it. Once that configuration is retired
+everywhere else, neither happens, so the replica asks a peer directly. The rule was added after a
+seeded test crashed the old leader at the instant it applied a reconfiguration, and the session
+ending took the decision for that slot on its way to one member (@sec-reconfig-retired).
+
+## Invariants {#sec-replica-invariants}
+
+The survey's replica invariants are R1 to R5. We restate each for the implementation and give the
+argument.
+
+::: {#prp-r1}
+## R1: one command per slot
+If $\langle s, c \rangle$ is in one replica's $\mathit{decisions}$ and $\langle s, c' \rangle$ in
+another's, then $c = c'$.
+:::
+
+::: {.proof}
+A replica stores a decision only on a $\textit{Decision}$ indication from a Synod instance, or from a
+peer's snapshot, whose entries are decisions the peer stored in the same way. By
+@sec-reconfig-safety each slot is decided by exactly one instance, and by @cor-s1 that instance
+decides at most one command for it. The replica never replaces an entry in $\mathit{decisions}$.
+:::
+
+::: {#prp-r2}
+## R2: everything below $\mathit{slot\_out}$ is decided
+For every replica and every slot $s$ with $1 \leq s < \mathit{slot\_out}$, the replica has applied
+the decision for $s$, or has installed a snapshot that covers $s$.
+:::
+
+::: {.proof}
+$\mathit{slot\_out}$ increases only in *perform*, which runs only for a slot that has a decision, and
+in installing a snapshot, which sets $\mathit{slot\_out}$ to the snapshot's slot.
+:::
+
+::: {#prp-r3}
+## R3: the state is the decisions applied in order
+A replica's machine state is the result of applying, in slot order, the application operations of
+the commands decided for the slots below $\mathit{slot\_out}$, omitting each command already applied
+at a lower slot.
+:::
+
+::: {.proof}
+By induction on the events that change $\mathit{slot\_out}$. *perform* applies the decision for
+$\mathit{slot\_out}$ exactly when it is an application command not in $\mathit{performed}$, and
+increments $\mathit{slot\_out}$ in every case. A snapshot installed from a peer is that peer's state
+at the snapshot's slot, for which the same statement holds by the induction hypothesis at the peer,
+and R1 makes the decisions it reflects the same as this replica's. Recovery replays the applied
+entries recorded after the latest snapshot, in the order they were appended, which is slot order.
+:::
+
+R1 to R3 together give RSM1 and RSM3: two replicas that have both applied position $i$ applied the
+same sequence of operations up to it. One qualification is the duplicate filter's, discussed below.
+
+::: {#prp-r4}
+## R4: $\mathit{slot\_out}$ never decreases
+:::
+
+::: {.proof}
+Within an incarnation every assignment to $\mathit{slot\_out}$ increments it, or sets it to a
+snapshot's slot after checking that the snapshot lies above it. Across a recovery,
+$\mathit{slot\_out}$ is rebuilt from the latest snapshot and the applied entries after it; the
+append of each applied entry precedes any effect that reveals the new value, so the recovered value
+is at least any value the replica revealed. A lost compaction leaves an earlier snapshot together
+with the entries after it, from which the same value is recovered.
+:::
+
+The survey writes R5 as $\mathit{slot\_in} < \mathit{slot\_out} + \mathit{WINDOW}$, and states it in
+words as proposing only for slots whose configuration is known. The formula and the words differ. The loop in *propose* tests the guard and then increments $\mathit{slot\_in}$, so a
+loop that exits with requests queued leaves $\mathit{slot\_in} = \mathit{slot\_out} + \mathit{WINDOW}$
+exactly, and the strict inequality fails until $\mathit{slot\_out}$ next advances. The implementation
+follows the sentence.
+
+::: {#prp-r5}
+## R5: proposals stay within the window
+Whenever a replica proposes for slot $t$, $t < \mathit{slot\_out} + \mathit{WINDOW}$ at that moment.
+:::
+
+::: {.proof}
+*transfer* checks the guard before using $\mathit{slot\_in}$. A re-proposal reuses a slot that
+satisfied the guard when first proposed, and $\mathit{slot\_out}$ has not decreased since (R4). A
+no-op from *flush* is proposed only for a slot below the first slot of the next configuration,
+which lies at most $\mathit{WINDOW}$ above the slot of the reconfiguration, itself below
+$\mathit{slot\_out}$.
+:::
+
+R5 carries the safety of reconfiguration, and @sec-reconfig-safety uses it.
+
+## Duplicates and the retention window {#sec-replica-duplicates}
+
+A command can be decided in two slots. A replica proposes a command for one slot, a leader forwards
+it, the replica proposes it again after a displacement, and both proposals succeed. §4.2 separates
+the state the leaders and acceptors keep, which is unnecessary once $f+1$ replicas hold a decision,
+from the state the replica keeps to filter duplicates, which it calls unavoidable. Replicas keep the
+decisions they have seen so that a command decided in more than one slot is applied once; the
+survey adds that keeping them only for a limited time usually suffices, since a duplicate arriving
+later is then improbable.
+
+The implementation keeps the decisions for the $\mathit{RETAIN}$ slots below $\mathit{slot\_out}$,
+and $\mathit{performed}$ holds their commands. A duplicate arriving more than $\mathit{RETAIN}$ slots
+after the first would be applied a second time; RSM4 is scoped accordingly. The window is measured
+in slots rather than in time, because the risk depends on how far apart two slots deciding one
+command can be, not on how long the run has lasted.
+
+The collection watermark cannot serve as this bound. The watermark says that $f + 1$ replicas have
+applied up to a slot, which says nothing about whether a command decided below it may be decided
+again above it.
+
+## Positions are not slots {#sec-replica-positions}
+
+A slot counts decided commands; a position counts application commands applied. They diverge for
+three reasons: a duplicate takes a slot and no position, and so do no-ops and reconfigurations. An
+implementation that used the slot as the position would be correct until the first duplicate and
+wrong afterwards, so the two are distinct types, and a test drives a command decided in two slots
+deliberately.
+
+## Snapshots {#sec-replica-snapshots}
+
+§4.2 says that replicas "can learn decisions, and the application state that results from those
+decisions, from one another", and leaves the form of that state open. Here it is a *snapshot*:
+
+$$
+\mathit{Snapshot} = (\mathit{slot}, \mathit{positions}, \mathit{state}, \mathit{dedup}, \mathit{schedule})
+$$
+
+where $\mathit{slot}$ is the first slot the snapshot does not cover, $\mathit{positions}$ the number
+of application commands it reflects, $\mathit{state}$ the machine's own serialisation, $\mathit{dedup}$
+the decisions for the $\mathit{RETAIN}$ slots below $\mathit{slot}$, and $\mathit{schedule}$ the
+configurations in use. The duplicate filter is part of the snapshot because a replica that installs
+one has never seen the commands applied below it, and would otherwise apply a command decided again
+just above the snapshot a second time.
+
+A snapshot is used in two ways, with different durability.
+
+*Taken, as a compaction.* A replica whose machine supports snapshots records one every
+$\mathit{SNAPSHOT\_EVERY}$ applied entries, and retires the applied entries it covers, in a single
+compaction. If the compaction is lost, the replica recovers from the previous snapshot and the
+entries after it, a state it held. The log machine takes none, because its snapshot is the whole
+sequence; taking one would rewrite everything and bound nothing.
+
+*Installed, as a write.* A replica asked for decisions from below everything it holds answers with a
+snapshot of its current state, carried by the Synod instance as cargo it does not inspect, and then
+the decisions above it. The receiver writes the snapshot into its record as an acknowledged write,
+and only then retires its own applied entries below it by compaction. The installation is a write
+because the receiver's next report of $\mathit{slot\_out}$ reveals the jump: leaders that count this
+replica among the $f + 1$ holding a slot must be able to rely on that after a restart.
+
+The layer above is told what happened. A log replica replays an $\textit{Ordered}$ for every position
+the snapshot covered, from the commands in the log, so a reader of the log sees every position. Any
+other replica indicates $\textit{Installed}$, naming the first position after the snapshot: the
+positions it covered arrive as state, and continuing silently from a later position would conceal the
+end of the guarantee that every position is reported.
+
+Installing has one further consequence. A proposal of this replica's that is still outstanding for a
+slot below the snapshot was decided one way or another, and the replica will never learn which. If
+its command is in the snapshot's duplicate filter, it was applied; otherwise the replica returns it to
+the queue, as Figure 1 returns a displaced command. A command applied more than $\mathit{RETAIN}$
+slots below the snapshot is not in the filter and would be applied twice, which is the retention
+window's existing scope applied to this path.
+
+## Departures from the source {#sec-replica-departures}
+
+- **The application state is a type parameter.** The page's `Replica(leaders, initial_state)` takes
+  the state as an argument; the implementation takes a `StateMachine` type, whose default value is
+  the initial state, and applies `op(state)` in *perform*. The default machine is the ordered log.
+- **The broadcast to leaders is a call into one child**, by the colocation of §4.4.
+- **The duplicate check is indexed rather than scanned.**
+- **The request set is a queue.** The figure picks an arbitrary request; first-in, first-out ensures
+  that none is passed over indefinitely.
+- **The window has both of its reasons.** In the survey it exists so that a reconfiguration decided
+  at slot $s$ can take effect at $s + \mathit{WINDOW}$. The implementation applies that reason
+  (@sec-reconfiguration), and the window also bounds how far the pipeline runs ahead.
+- **The replica reports its progress periodically**, as §4.2 requires for collection, rather than
+  on its own traffic. A replica that applies nothing is the one whose position others most need.
+- **The replica proposes again for an unanswered slot**, and **asks a peer on a gap**.

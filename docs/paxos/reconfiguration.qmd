@@ -1,0 +1,287 @@
+# Reconfiguration {#sec-reconfiguration}
+
+A system that runs for long enough loses members for good, and a fixed membership then becomes a
+liability. @sec-durability showed one way: a member that never returns keeps every recovering member
+a learner. This chapter describes how the membership changes, why the change is safe, and what the
+implementation had to add to make it live.
+
+## The source {#sec-reconfig-source}
+
+The survey treats reconfiguration in §2.1, through the reconfiguration branch of its replica
+(@alg-survey-replica). A reconfiguration is a command, proposed and decided in a slot like any other,
+and a configuration decided in slot $s$ takes effect only from slot $s + \mathit{WINDOW}$
+(@sec-source-reconfig).
+
+In the survey a configuration is a set of leaders, and the acceptors are fixed. Liu, Chand and
+Stoller note that "the new leaders can be set up with a new set of acceptors". The implementation
+takes that reading, because replacing a dead acceptor is the purpose of the change. A configuration is
+an epoch and a set of members, each colocated as in §4.4, and each configuration runs its own Synod
+instance with fresh acceptors, ballots, watermark and leader detector.
+
+## The schedule {#sec-reconfig-schedule}
+
+Every replica keeps a *schedule*: a list of configurations, each with the first slot it owns. The
+initial configuration has epoch $0$ and owns slots from $1$. Applying a reconfiguration command at
+slot $s$, with member set $S$, appends the configuration $(e + 1, S)$ owning slots from
+$s + \mathit{WINDOW}$, where $e$ is the epoch of the last configuration in the schedule. For a slot
+$t$, $C(t)$ is the last configuration in the schedule whose first slot is at most $t$.
+
+```{dot}
+//| label: fig-window
+//| fig-cap: "A reconfiguration decided at slot s. Configuration e owns every slot below s + WINDOW; configuration e + 1 owns every slot from s + WINDOW. Slots s + 1 to s + WINDOW − 1 still belong to e, and the active leader of e fills any that are empty with no-ops."
+//| fig-width: 5.5
+digraph window {
+  graph [fontname="Latin Modern Roman", margin=0];
+  node  [fontname="Latin Modern Roman", fontsize=10, shape=plaintext];
+  t [label=<
+<TABLE BORDER="0" CELLBORDER="1" CELLSPACING="0" CELLPADDING="7">
+  <TR>
+    <TD BORDER="0"><I>slot</I></TD>
+    <TD>s − 1</TD><TD>s</TD><TD>s + 1</TD><TD>…</TD><TD>s + W − 1</TD>
+    <TD>s + W</TD><TD>s + W + 1</TD><TD>…</TD>
+  </TR>
+  <TR>
+    <TD BORDER="0"><I>command</I></TD>
+    <TD>c</TD><TD>Reconfigure(S)</TD><TD>c or no-op</TD><TD>…</TD><TD>c or no-op</TD>
+    <TD>c</TD><TD>c</TD><TD>…</TD>
+  </TR>
+  <TR>
+    <TD BORDER="0"><I>owner</I></TD>
+    <TD COLSPAN="5" BGCOLOR="#eeeeee">configuration e</TD>
+    <TD COLSPAN="3">configuration e + 1</TD>
+  </TR>
+</TABLE>>];
+}
+```
+
+The schedule is part of the replica's durable state in two ways. Reconfigurations are applied
+commands, so they are among the applied entries, and recovery rebuilds the schedule from the latest
+snapshot and the reconfigurations after it. The schedule is also part of every snapshot, so a replica
+that installs one learns the configurations without having applied the commands that created them.
+
+## Specification {#sec-reconfig-spec}
+
+The replica's interface (@mod-rsm) already carries the requests and indications. The properties
+below are added to it.
+
+::: {#mod-reconfig}
+| **Module:**
+| **Name:** ReplicatedStateMachine, reconfiguration properties.
+| **Properties:**
+| RC1 [*always*] (*Schedule agreement*): if two replicas both know the configuration owning slot $t$, they name the same configuration.
+| RC2 [*always*] (*Single owner*): every decision for slot $t$ is made by the Synod instance of $C(t)$.
+| RC3 [*Ω settles*] (*Effect*): if a reconfiguration is decided, and a majority of the old configuration and of the new are correct, then every correct member of the new configuration eventually indicates $\textit{Configured}$ for it and applies commands in its slots.
+| RC4 [*always*] (*Safe retirement*): a replica retires the instance of a configuration only after it has itself applied every slot the configuration owns, and a majority of that configuration or of a later one has reported doing the same.
+| RC5 [*membership*] (*Leaving*): a process indicates $\textit{Left}$ only when the configuration owning its $\mathit{slot\_out}$ omits it and it has retired every instance it held; it applies nothing afterwards.
+
+Reconfiguration properties of the replicated state machine
+:::
+
+## Algorithm {#sec-reconfig-algorithm}
+
+@alg-reconfig gives the handling of a reconfiguration and the retirement of a configuration.
+
+::: {#alg-reconfig}
+| **Implements:** MultiPaxosReplica, reconfiguration (`reconfigure`, `flush`, `announce`, `retire`).
+| **State:** $\mathit{schedule}$; $\mathit{synods}$, a map from epoch to Synod instance; $\mathit{retired\_below}$.
+|
+| **procedure** *reconfigure*($s, S$) **is**  $\triangleright$ *called by* perform *for a* Reconfigure *decided at* $s$
+|     $e :=$ the last epoch in $\mathit{schedule}$, plus one; append $((e, S), s + \mathit{WINDOW})$ to $\mathit{schedule}$
+|     **if** $\mathit{self} \in S$ **then** start an instance for $(e, S)$
+|     *flush*
+|
+| **procedure** *flush* **is**  $\triangleright$ *also called on every sweep*
+|     $E := C(\mathit{slot\_out})$; **if** no later configuration is scheduled, **or** $E$'s leader here is not active, **then return**
+|     **for all** $t$ **from** $\mathit{slot\_out}$ **below** the first slot of the next configuration **do**
+|         **if** $t \notin \mathit{proposals} \wedge t \notin \mathit{decisions}$ **then** propose a fresh no-op for $t$ to $E$'s instance
+|
+| **procedure** *announce* **is**  $\triangleright$ *after each slot is performed*
+|     **if** $C(\mathit{slot\_out})$ is later than the last configuration announced **then trigger** $\langle \mathit{rsm}, \textit{Configured} \mid e, S \rangle$
+|
+| **procedure** *retire* **is**  $\triangleright$ *after decisions are drained, and on every sweep*
+|     **while** the oldest instance $E$ has an end slot $z$ (the next configuration's first) **do**
+|         $w :=$ the highest collection watermark of any instance this process holds
+|         **if** $\mathit{slot\_out} < z \vee w < z$ **then break**
+|         drop $E$'s instance; $\mathit{retired\_below} := E.e + 1$
+|         *compact*(record without $E$'s part, retire $E$'s accepts)
+|     **if** this process holds no instance **and** $C(\mathit{slot\_out})$ omits it **then** stop; **trigger** $\langle \mathit{rsm}, \textit{Left} \mid C(\mathit{slot\_out}).e \rangle$
+
+Reconfiguration and retirement
+:::
+
+## Safety {#sec-reconfig-safety}
+
+The safety argument is the window. It requires no intersection between the members of two
+configurations, because no slot is ever decided by two instances.
+
+::: {#lem-schedule}
+## Schedule agreement (RC1)
+For every slot $t$, the configuration $C(t)$ is determined by the decisions for slots at most
+$t - \mathit{WINDOW}$. Any replica with $t < \mathit{slot\_out} + \mathit{WINDOW}$ has applied all of
+those slots, and any two such replicas compute the same $C(t)$.
+:::
+
+::: {.proof}
+A reconfiguration decided at slot $s$ owns slots from $s + \mathit{WINDOW}$, so it affects $C(t)$ only
+if $s + \mathit{WINDOW} \leq t$, that is, $s \leq t - \mathit{WINDOW}$. If
+$t < \mathit{slot\_out} + \mathit{WINDOW}$ then $t - \mathit{WINDOW} < \mathit{slot\_out}$, so by R2
+every such slot has been applied, or covered by a snapshot whose schedule reflects it. Two replicas
+apply the same decisions in the same order (R1, R3), and epochs are assigned by position in the
+schedule, so both compute the same configurations with the same first slots. A reconfiguration
+decided at a slot at or above $\mathit{slot\_out}$ owns slots from at least
+$\mathit{slot\_out} + \mathit{WINDOW} > t$ and does not affect $C(t)$.
+:::
+
+::: {#thm-single-owner}
+## Single owner (RC2)
+Every decision for slot $t$ is made by the instance of $C(t)$, and no
+two different commands are decided for $t$.
+:::
+
+::: {.proof}
+An instance decides a slot only for a command proposed to it for that slot (@thm-s2). We show that
+every proposal for $t$, from any process, reaches the instance of $C(t)$. A proposal enters an
+instance in one of four ways.
+
+*A new proposal from* transfer. It is made for $t = \mathit{slot\_in}$ only when
+$t < \mathit{slot\_out} + \mathit{WINDOW}$ (R5), and is sent to the instance of the configuration the
+replica computes for $t$, which by @lem-schedule is $C(t)$.
+
+*A re-proposal.* It reuses a slot first proposed under the same condition, and the replica's
+schedule has only been extended since, at slots that do not affect $C(t)$ by @lem-schedule; pruning
+removes only configurations whose slots are all below $\mathit{slot\_out}$.
+
+*A no-op from* flush. It is proposed for a slot between $\mathit{slot\_out}$ and the first slot of the
+next configuration, to the instance of $C(\mathit{slot\_out})$, which owns every such slot.
+
+*A forwarded proposal, or one recovered by* pmax. Forwarding stays within an instance, and *pmax*
+returns only pvalues accepted within the instance, which arrived there by one of the first three
+ways.
+
+A joining replica proposes nothing until it installs a snapshot, which gives it the schedule. So
+every decision for $t$ is made by the instance of $C(t)$, and @cor-s1, within that instance, gives a
+single command.
+:::
+
+The window is necessary as well as sufficient. Under the feature `replica-reconfigure-at-once`, a
+reconfiguration decided at $s$ owns slots from $s + 1$. The test
+`two_configurations_never_decide_one_slot` holds back one decision so that a proposal for $s + 1$ is
+in flight to the old configuration's leader when the reconfiguration is applied. With the window, the
+old configuration owns $s + 1$ and the schedule is harmless. Under the feature, both instances decide
+$s + 1$, one replica applies 7 there and another 50, and the test fails. The repository's safety
+guard runs this mutation and requires the failure.
+
+Retirement does not threaten safety. A retired instance decides nothing further, and its slots were
+all decided before it retired (RC4). A lost retirement brings back an instance whose slots are all
+decided, which, by @thm-single-owner, receives no new proposal, and which retires again.
+
+### Messages for an unknown epoch {#sec-reconfig-unknown}
+
+A process can receive a message tagged with an epoch it holds no instance for, either because it has
+not yet applied the reconfiguration that creates it or because it has retired it. In the first case
+it drops the message with a note. Every message that matters is retried by its sender, by the Synod
+retransmission or by the replica's sweep, so the drop delays and does not lose. The second case is
+the subject of @sec-reconfig-retired.
+
+## Liveness {#sec-reconfig-liveness}
+
+The design as first proposed was safe, and four seeded tests showed that it was not live. Each
+crashed the old configuration's leader inside the window, and each found a different way for the new
+configuration never to take effect. The four mechanisms below were added in response, and each has a
+test that fails without it.
+
+### Filling the window {#sec-reconfig-flush}
+
+The new configuration takes effect only when every slot from $s + 1$ to $s + \mathit{WINDOW} - 1$ is
+decided, and a quiet system may never decide them. The replica colocated with the active leader of
+the configuration owning $\mathit{slot\_out}$ therefore proposes a no-op for each slot in the window
+that holds no proposal and no decision. The first version did so only when it applied the
+reconfiguration. A leader that crashed inside the window then left the slots empty, the next leader
+of the old configuration never filled them, and the new configuration waited for ever. The flush now
+runs on every sweep, by whichever replica's leader is active. A no-op takes a slot and no position,
+and at most $\mathit{WINDOW} - 1$ are proposed per reconfiguration in a quiet run.
+
+### Answering in a retired configuration {#sec-reconfig-retired}
+
+Retirement requires $f + 1$ members to hold every decision of the old configuration, so up to $f$ may
+still lag. A lagging member that missed the decision of the reconfiguration itself knows no other
+configuration, and once enough members have retired the old one, every message it sends is dropped
+as belonging to an unknown epoch. A replica therefore answers a request that arrives in a
+configuration it has retired, whether a re-proposal or a catch-up, with the decisions it still holds
+from the slot named, or with a snapshot, which carries the schedule. It answers through the tomb link,
+tagged with the retired epoch, because the laggard's instance for that epoch is the only part of it
+that can receive. Heartbeats and progress reports are not requests and are dropped. The cost is
+bounded by the laggard's retry rate and ends when it catches up.
+
+### Asking on a gap
+
+A lagging member must also ask. In one seeded schedule the old leader crashed at the instant it
+applied the reconfiguration, and the session ending took the decision for that slot on its way to one
+member. That member held the no-ops decided above it and had no proposal of its own to propose again.
+Within one configuration the next leader's phase one would have recovered the slot; once the
+configuration was retired everywhere else, nothing would. The replica therefore asks a peer whenever
+it holds a decision above a slot it has not heard decided (@alg-replica-sweep), and the request
+reaches the answer above.
+
+### Retiring by a later watermark
+
+A member that crashed inside the window recovers its instance for the old configuration. The other
+members have retired that configuration and no longer report their progress to it, so its own
+watermark never reaches the end of its slots, and the recovered member would hold the instance for
+ever. A later configuration's watermark is as good evidence as the old one's: if $f + 1$ members of
+the new configuration have applied past the old configuration's last slot, then the old
+configuration's decisions are held by them. The retirement condition therefore accepts the highest
+watermark of any instance the process holds.
+
+The condition protects a laggard of the old configuration, which addresses only the old
+configuration's members. Every member that retires the old configuration has, by the first half of
+the condition, applied all of its slots, and it answers a laggard's request through the tomb link.
+A laggard therefore catches up provided at least one member of the old configuration that has
+retired it remains correct and reachable. Either watermark ensures that enough processes hold the
+decisions for the old configuration's records to be released; neither ensures more than that.
+
+## Joining and leaving {#sec-reconfig-members}
+
+A joining process is started with the configuration it joins. It holds an instance for that
+configuration and an empty schedule, and on each sweep asks the configuration's members for a
+catch-up from slot 1 until it installs a snapshot, which carries the schedule. From then on it is an
+ordinary member. Its acceptor is fresh, in a fresh instance, so it may vote at once: it has nothing to
+forget. A joiner started before the reconfiguration is decided sends messages for an epoch nobody yet
+knows; they are dropped and retried until the members apply the reconfiguration.
+
+A process omitted from a new configuration keeps serving the old one until the old one retires,
+because removing it earlier would shrink the old configuration's majority while that configuration
+still decides slots. Once it holds no instance and the configuration owning its $\mathit{slot\_out}$
+omits it, it indicates $\textit{Left}$, the end of its membership scope, and applies nothing further.
+
+## Limits {#sec-reconfig-limits}
+
+Deciding a reconfiguration requires a majority of the configuration being changed. A configuration
+that has already lost its majority cannot be reconfigured by this mechanism, and the module states
+this rather than offering a recovery that would need an external authority.
+
+The window is fixed for the life of the system. Changing it at run time would require the
+reconfiguration argument to account for two windows at once.
+
+During the window, a pair of processes may run two Synod instances, each with its own session link
+and leader detector, over one transport session. The send-rate test covers a run with several
+reconfigurations and shows the overlap is bounded by the window and by retirement.
+
+## Alternatives considered {#sec-reconfig-alternatives}
+
+*One Synod instance whose acceptor set depends on the slot.* Ballots, the watermark and the storage
+handshake would all need a configuration dimension, and safety would rest on a quorum-intersection
+argument the source does not make. One instance per configuration keeps each instance exactly the
+protocol of @sec-synod.
+
+*Joint consensus*, as in Raft [@ongaro2014], decides under the union of the old and new
+configurations during a transition. It allows a change to take effect at once, without a window, at
+the cost of a departure from the source and of quorums that span two configurations.
+
+*An external configuration master*, as in Vertical Paxos [@lamport2009vertical], moves the decision
+about membership outside the replicated log. It can reconfigure a system that has lost its majority,
+which this mechanism cannot, but it introduces a second service whose own fault tolerance must be
+argued.
+
+*The survey's own configuration of leaders only.* It cannot replace a dead acceptor, which is the
+reason for the change.
