@@ -12,6 +12,7 @@ fn rendered() -> Scenario<Cmd> {
             sessions: false,
             reconnect_interval: Duration::from_nanos(5000000),
             max_steps: 1000000,
+            collect_after: Duration::from_nanos(1000000000),
         },
         nodes: vec![NodeId(1), NodeId(2), NodeId(3)],
         steps: vec![

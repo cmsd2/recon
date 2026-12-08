@@ -45,6 +45,9 @@ pub enum WriteKind {
     Set,
     /// An entry was appended.
     Append,
+    /// The metadata was replaced and entries retired, in one record. Not counted among the writes
+    /// a process announces; see [`Store::compact`](crate::Store::compact).
+    Compact,
 }
 
 impl<M, I> Effect<M, I> {

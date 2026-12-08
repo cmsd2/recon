@@ -423,6 +423,7 @@ fn render_config(c: &Config, indent: usize) -> String {
     let _ = writeln!(s, "{pad}sessions: {},", c.sessions);
     let _ = writeln!(s, "{pad}reconnect_interval: {},", render_duration(c.reconnect_interval));
     let _ = writeln!(s, "{pad}max_steps: {},", c.max_steps);
+    let _ = writeln!(s, "{pad}collect_after: {},", render_duration(c.collect_after));
     let _ = write!(s, "{close}}}");
     s
 }

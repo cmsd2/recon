@@ -3103,8 +3103,11 @@ fn a_truncated_store_is_detected_and_the_process_stops() {
 
     s.crash(A);
     // Come back with the last few acknowledged writes gone: the store is non-empty, so A recovers
-    // rather than starting afresh, but its count is now below what a witness saw.
-    s.restart_truncated(A, 2);
+    // rather than starting afresh, but its count is now below what a witness saw. Counted back past
+    // any compactions on top, since losing only a compaction is meant to go undetected.
+    let n = common::records_covering_writes(s.trace().events(), A, 2);
+    s.restart_truncated(A, n);
+    assert_eq!(s.trace().writes_lost(), 2, "the fault took acknowledged writes, before the check");
     s.deliver_session_events();
     s.run_for(Duration::from_secs(2));
 
@@ -3194,6 +3197,212 @@ fn an_accept_costs_one_appended_record_and_no_rewrite() {
             "n={n}: a settled leader rewrites nothing per entry — got {rewrites}"
         );
     }
+}
+
+// ------------------------------------------------- §4.2 on disk: the watermark is a compaction
+
+/// A three-member hand harness in which A holds two accepted pvalues and has written its record.
+fn holding_two_accepts() -> Hand {
+    let mut h = Hand::new(&THREE);
+    h.make_active_leader(A);
+    h.propose(A, 1, 111);
+    h.propose(A, 2, 222);
+    h.settle_without_heartbeats_to(A);
+    assert!(h.at(A).accepted_count() > 0, "A holds pvalues to collect");
+    h
+}
+
+#[test]
+fn a_watermark_advance_is_one_compaction_and_no_write() {
+    let mut h = holding_two_accepts();
+    let st = &h.stores[&A];
+    let (writes, compactions) = (st.writes(), st.compactions());
+    assert!(!st.read_from(recon_core::Position::START).is_empty(), "accepts are on disk to retire");
+
+    h.event(A, Event::Cmd(Cmd::Applied { slot_out: 3 }));
+    h.event(
+        A,
+        Event::Msg { from: B, msg: Wire::Synod(SynodMsg::Applied { slot_out: 3, writes: 0 }) },
+    );
+    assert_eq!(h.at(A).collected_below(), 3, "the watermark moved");
+
+    let st = &h.stores[&A];
+    assert_eq!(st.compactions(), compactions + 1, "one compaction");
+    assert_eq!(st.writes(), writes, "and no acknowledged write");
+    assert!(
+        st.read_from(recon_core::Position::START).iter().all(|a| a.slot >= 3),
+        "no accept below the watermark is readable"
+    );
+    assert_eq!(st.get().map(|d| d.collected), Some(3), "the record holds the new watermark");
+    assert!(st.held() > st.len(), "retired, not deleted: the accepts are still on disk");
+}
+
+#[test]
+fn a_compaction_carries_a_peers_count_as_last_written() {
+    // B's report carries a storage count A has never written down. The compaction it triggers must
+    // not write it either: a compaction can be lost, and the count is the evidence the recovery
+    // handshake depends on. Only an acknowledged write may carry it.
+    let mut h = holding_two_accepts();
+    let written = h.stores[&A].get().cloned().unwrap_or_default().seen.get(&B).copied();
+    assert_ne!(written, Some(50), "the count below is new to A's record");
+
+    h.event(A, Event::Cmd(Cmd::Applied { slot_out: 3 }));
+    h.event(
+        A,
+        Event::Msg { from: B, msg: Wire::Synod(SynodMsg::Applied { slot_out: 3, writes: 50 }) },
+    );
+    assert_eq!(h.at(A).collected_below(), 3, "the report moved the watermark");
+    let record = h.stores[&A].get().cloned().expect("the compaction wrote a record");
+    assert_eq!(record.collected, 3, "with the new watermark");
+    assert_eq!(record.seen.get(&B).copied(), written, "and B's count as last written, not 50");
+}
+
+/// Decide `entries` slots under a settled leader, then have every member report applying them.
+fn decide_and_report(s: &mut Sim<Synod>, members: &'static [NodeId], entries: u64) {
+    let leader = members[members.len() - 1];
+    s.run_for(Duration::from_millis(600));
+    assert!(s.at(leader).is_active(), "leadership must settle first");
+    for slot in 1..=entries {
+        s.command(leader, Cmd::Propose { slot, command: slot as u32 });
+    }
+    s.run_for(Duration::from_millis(1500));
+    assert_eq!(decisions(s).len(), entries as usize, "every slot decided");
+}
+
+fn report_applied(s: &mut Sim<Synod>, members: &'static [NodeId], slot_out: Slot) {
+    for &n in members {
+        s.command(n, Cmd::Applied { slot_out });
+    }
+}
+
+#[test]
+fn a_watermark_advance_costs_one_compaction_per_process_and_an_idle_run_nothing() {
+    let sizes: [&'static [NodeId]; 2] = [&THREE, &FIVE];
+    for members in sizes {
+        let n = members.len();
+        let mut s = sim_of(members, synchronous(52));
+        decide_and_report(&mut s, members, 4);
+        let (w0, c0) = (s.trace().writes(), s.trace().compactions());
+        assert_eq!(c0, 0, "n={n}: nothing compacted before anyone reported");
+
+        report_applied(&mut s, members, 5);
+        s.run_for(Duration::from_millis(500));
+        assert!(
+            members.iter().all(|&m| s.at(m).collected_below() == 5),
+            "n={n}: every watermark advanced, once, to the slot everyone reported"
+        );
+        assert_eq!(s.trace().compactions() - c0, n, "n={n}: one compaction per process");
+        assert_eq!(s.trace().writes(), w0, "n={n}: and no acknowledged write");
+
+        let (w1, c1) = (s.trace().writes(), s.trace().compactions());
+        s.run_for(Duration::from_secs(2));
+        assert_eq!(
+            (s.trace().writes(), s.trace().compactions()),
+            (w1, c1),
+            "n={n}: an idle run writes and compacts nothing"
+        );
+    }
+}
+
+#[test]
+fn the_disk_does_not_grow_with_the_slots_handled() {
+    // Before collection the accepts on disk grow with the run; after it, every acceptor holds the
+    // same figure whatever the run's length. The first half is what makes the second mean something.
+    let held_after = |entries: u64| {
+        let mut s = sim_of(&FIVE, synchronous(53).collect_after(Duration::from_millis(100)));
+        decide_and_report(&mut s, &FIVE, entries);
+        let before: usize = FIVE.iter().map(|&m| s.held(m)).sum();
+        report_applied(&mut s, &FIVE, entries + 1);
+        s.run_for(Duration::from_millis(500));
+        assert!(s.trace().collections() > 0, "entries={entries}: retired accepts were collected");
+        assert!(FIVE.iter().all(|&m| s.at(m).collected_below() == entries + 1));
+        (before, FIVE.iter().map(|&m| s.held(m)).max().unwrap())
+    };
+    let (short_before, short_after) = held_after(4);
+    let (long_before, long_after) = held_after(16);
+    assert!(long_before > short_before, "uncollected, the disk grew with the run");
+    assert_eq!(short_after, long_after, "collected, it is the same figure at either length");
+}
+
+/// Report applying through slot 3 everywhere, and stop in the instant `node` compacts.
+fn crash_in_the_compaction(s: &mut Sim<Synod>, node: NodeId) {
+    report_applied(s, &FIVE, 4);
+    let compacted = |s: &Sim<Synod>| {
+        s.trace().events().iter().any(|e| {
+            matches!(e, recon_sim::TraceEvent::Wrote { node: n, kind: recon_core::WriteKind::Compact, .. } if *n == node)
+        })
+    };
+    while !compacted(s) {
+        assert!(s.step(), "the run ended before {node} compacted");
+    }
+    let last = s.trace().events().iter().rev().find_map(|e| match e {
+        recon_sim::TraceEvent::Wrote { node: n, kind, .. } if *n == node => Some(*kind),
+        _ => None,
+    });
+    assert_eq!(
+        last,
+        Some(recon_core::WriteKind::Compact),
+        "the compaction is {node}'s last record"
+    );
+    s.crash(node);
+}
+
+/// Isolate, drain, then restart `node` with its last record — the compaction — taken back.
+fn isolate_and_restart_losing_the_compaction(s: &mut Sim<Synod>, node: NodeId) {
+    let rest: Vec<NodeId> = FIVE.iter().copied().filter(|n| *n != node).collect();
+    s.partition(&[&[node], &rest]);
+    s.run_for(DRAIN);
+    s.restart_truncated(node, 1);
+    s.deliver_session_events();
+    s.heal();
+    s.deliver_session_events();
+}
+
+/// Three slots decided, A crashed in its compaction, and A restarted with that compaction lost.
+fn a_loses_its_compaction(collect_after: Duration) -> Sim<Synod> {
+    let mut s = sim_of(&FIVE, synchronous(54).collect_after(collect_after));
+    decide_and_report(&mut s, &FIVE, 3);
+    assert_eq!(s.at(A).accepted_count(), 3, "A accepted every slot");
+    crash_in_the_compaction(&mut s, A);
+    isolate_and_restart_losing_the_compaction(&mut s, A);
+    assert!(
+        s.trace().events().iter().any(|e| matches!(
+            e,
+            recon_sim::TraceEvent::Recovered { node, lost: recon_sim::Lost::Last(t), .. }
+                if *node == A && t.compactions == 1 && t.writes == 0
+        )),
+        "the restart took back the compaction and nothing else"
+    );
+    s
+}
+
+#[test]
+fn an_acceptor_whose_compaction_was_lost_votes_again_from_its_earlier_state() {
+    let mut s = a_loses_its_compaction(Duration::from_secs(5));
+    assert_eq!(s.trace().truncations_past_collection(), 0, "nothing had been collected");
+    assert_eq!(s.at(A).collected_below(), 0, "the earlier watermark");
+    assert_eq!(s.at(A).accepted_count(), 3, "and every accept it held under it, from its own disk");
+    assert_eq!(s.trace().writes_lost(), 0, "no acknowledged write was lost");
+
+    s.run_for(Duration::from_secs(2));
+    assert!(!s.at(A).is_stopped(), "the handshake found nothing missing");
+    assert!(!s.at(A).is_recovering(), "every member answered at or below its count");
+
+    s.command(E, Cmd::Propose { slot: 4, command: 4 });
+    run_checking(&mut s, Duration::from_secs(2));
+    assert_eq!(decisions(&s).get(&4), Some(&4), "a new slot was decided");
+    assert!(s.at(A).accepted_for(4).is_some(), "with A voting again");
+}
+
+#[test]
+fn without_deferral_the_same_schedule_recovers_a_state_never_held() {
+    // The red that justifies the green above. Collected at once, the compaction's retired accepts
+    // are gone when the compaction is taken back: the earlier watermark says nothing is collected,
+    // and the accepts it says A holds are not there.
+    let s = a_loses_its_compaction(Duration::ZERO);
+    assert_eq!(s.trace().truncations_past_collection(), 1, "the trace says it reached past one");
+    assert_eq!(s.at(A).collected_below(), 0, "the earlier watermark");
+    assert_eq!(s.at(A).accepted_count(), 0, "without the accepts that watermark says it holds");
 }
 
 mod common;

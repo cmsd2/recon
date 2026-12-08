@@ -107,5 +107,8 @@ where
         TraceEvent::Recovered { node, had_state, lost, .. } => {
             tracing::debug!(target: "recon_sim", ?at, node = %node, had_state, ?lost, "recovered");
         }
+        TraceEvent::Collected { node, entries, .. } => {
+            tracing::debug!(target: "recon_sim", ?at, node = %node, entries, "collected");
+        }
     }
 }

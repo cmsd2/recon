@@ -2,9 +2,9 @@
 //!
 //! **Status: implementation. Space: bounded by membership and by the distance between the
 //! collection watermark and the frontier — see the section on it below, and the condition it
-//! carries. On disk: one appended record per accept between the watermark and the frontier, and
-//! one rewritten record for the promise, the round, the watermark and what has been seen of each
-//! peer's storage.**
+//! carries. On disk: the accepts between the watermark and the frontier, plus those retired by
+//! compactions within the collection delay, and one rewritten record for the promise, the round,
+//! the watermark and what has been seen of each peer's storage.**
 //!
 //! van Renesse, R. and Altinbuken, D. (2015) 'Paxos Made Moderately Complex', *ACM Computing
 //! Surveys*, 47(3), pp. 1–36, §2. Figures 4, 6 and 7 are quoted above the code that implements
@@ -260,6 +260,15 @@
 //! them grows with the slots handled, which is what `docs/bounded-space.md` asks of an
 //! implementation.
 //!
+//! **On disk, bounded by a window in time as well as in slots.** Each watermark advance is a
+//! compaction that retires the accepts below it, and the driver removes retired records a
+//! configured delay later, so the disk holds the accepts between the watermark and the frontier
+//! plus those retired within that delay. Before this the disk held every accept the process had
+//! ever made: collection discarded them in memory, recovery skipped them, and nothing removed them.
+//! The disk's bound carries one more condition than memory's: the process has to run long enough
+//! after a compaction for its collection, since a stopped process collects nothing.
+//! `the_disk_does_not_grow_with_the_slots_handled` asserts it, over runs that did collect.
+//!
 //! Both of the source's reductions are applied. §4 opens by saying "the described protocol is not
 //! practical" and gives them: **§4.1**, one pvalue per slot rather than one per `⟨ballot, slot⟩`,
 //! is the section below; **§4.2**, collecting below a watermark, is the one after it.
@@ -428,7 +437,7 @@
 //! |---|---|---|
 //! | the promise, `α.ballot_num` | [`Durable::promise`] | the `p1b` that reveals it |
 //! | an accepted pvalue | one appended [`Accepted`] record | the `p2b` that reveals it |
-//! | the collection watermark | [`Durable::collected`] | anything below it is discarded |
+//! | the collection watermark | [`Durable::collected`], by a **compaction** that also retires the accepts below it | anything below it is discarded in memory |
 //! | the leader's round | [`Durable::round`] | the first `p1a` under it |
 //! | what each peer's storage has kept | [`Durable::seen`] | whenever the record is written anyway |
 //!
@@ -439,6 +448,20 @@
 //! recorded one and the highest ballot any surviving record was accepted under — an accept implies
 //! the promise, which is why a `p2a` that also raises `ballot_num` costs one append and not an
 //! append and a rewrite.
+//!
+//! **The watermark is a compaction, and losing it is safe.** A watermark advance records the new
+//! watermark and retires every accept below it in one compaction, which the store keeps apart from
+//! the acknowledged writes this process announces. The retired accepts stay on disk until the
+//! driver collects them a configured delay later, so a disk that loses the compaction within that
+//! delay returns the acceptor to the watermark and accepts it held before. That state is safe to
+//! vote from: collection discards what is unnecessary, not what a peer depends on, and holding it
+//! again costs a leader that heard the higher watermark some skipped work and nothing else. The
+//! compaction changes nothing in the record but the watermark. The rest is carried across *as last
+//! written*, not from memory, because a peer's storage count seen since the last write is the
+//! evidence the recovery handshake depends on, and evidence that can be lost is not evidence.
+//! `an_acceptor_whose_compaction_was_lost_votes_again_from_its_earlier_state` is the test, and
+//! `without_deferral_the_same_schedule_recovers_a_state_never_held` is what it would be without the
+//! delay.
 //!
 //! Everything else is scoped to the incarnation and says so. Proposals, the scout, the commanders
 //! and the decided map are gone after a restart: a restarted leader is passive until Ω trusts it,
@@ -1850,8 +1873,14 @@ where
         }
         self.collected = wm;
         // §4.3: written before the discard, so a recovery that finds the watermark also finds
-        // nothing it would have to reconstruct below it.
-        self.store(cx);
+        // nothing it would have to reconstruct below it. One compaction, not a write: the new
+        // watermark and the retirement of every accept below it, in one record. It changes nothing
+        // in the record but the watermark — the rest is carried across *as last written*, not from
+        // memory — so losing the compaction loses the watermark and nothing else. In particular a
+        // peer's storage count seen since the last write does not ride here: it is the evidence the
+        // recovery handshake depends on, and a compaction may be lost.
+        let record = Durable { collected: wm, ..cx.storage().get().cloned().unwrap_or_default() };
+        cx.storage().compact(record, &|a: &Accepted<C>| a.slot >= wm);
         self.accepted.retain(|slot, _| *slot >= wm);
         self.proposals.retain(|slot, _| *slot >= wm);
         self.decided.retain(|slot, _| *slot >= wm);

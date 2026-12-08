@@ -418,7 +418,8 @@ message's latency independently, and `TraceEvent::Sent` holds the typed message 
 3 KB `DATA` and a 20-byte `REQUEST` cost the same to every test here.
 
 ```
-R1. Multi-Paxos snapshot            R3. bytes in the trace
+R1a. defensive compaction ✓ built   R3. bytes in the trace
+R1b. Multi-Paxos snapshot            │
 R2. reconfiguration                  │
                                     R4. link capacity ──▶ R5. traffic classes
                                      │                         │
@@ -429,11 +430,32 @@ R2. reconfiguration                  │
                                                     R9. transport (constraint 5)
 ```
 
-`R1` and `R2` are protocol work and stand alone. `R3` to `R8` are simulator and port work, and `R4`
+`R1a` is built. `R1b` and `R2` are protocol work and stand alone. `R3` to `R8` are simulator and port work, and `R4`
 is the one most of them wait for. `R9` is last because constraints 1 and 5 say so, and because by then
 the adapter has a simulated link it can be held to.
 
-### R1. A snapshot for Multi-Paxos
+### R1a. Defensive compaction ✓ built
+
+Split out of R1 because it had no design question and both halves of R1 need it. `Store` gained a
+compaction: one record holding new metadata and naming which entries survive. The rest are
+*retired*, hidden from reads but kept on disk until the driver collects them a configured delay
+later, because firmware can persist a deletion and lose the write that made it safe. A compaction is
+not counted among the writes a process announces, since losing one loses nothing a peer depended
+on. The Synod acceptor's watermark advance is now a compaction, which made its disk bounded and its
+space statement true: before this, collection discarded accepts in memory and nothing removed them
+from disk. The simulator models the hazard: a truncated restart can take a compaction back, and
+restores what it retired only if collection has not run yet. The same schedule with the delay set to
+zero recovers a state the acceptor never held. That test is the evidence that deferral is what makes
+a lost compaction safe.
+
+### R1b. A snapshot for Multi-Paxos
+
+Still open, and the model is the open question: the replica has no application state, so a snapshot
+of a log must stand in for a prefix the log can no longer serve. Either the layer above supplies its
+state, which keeps the replica a log and grows the port, or the replica folds a state machine as
+Figure 1's `op(state)` does. Whichever is chosen, a snapshot carries the slot it covers, the position
+count (positions and slots diverge by the commands decided twice) and the duplicate filter for the
+last `RETAIN` slots, and it compacts through R1a.
 
 The replica's applied sequence grows with the run, and §4.2's collection strands any replica that
 falls behind the collected window, since what could have caught it up is what got collected. Both

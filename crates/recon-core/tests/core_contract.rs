@@ -6,7 +6,7 @@ use rand::{Rng, SeedableRng};
 use rand_chacha::ChaCha8Rng;
 use recon_core::{
     Cx, Effect, EffectSink, Event, MemStore, NoNotes, NoStore, NodeId, Position, ProtoCx, Protocol,
-    Slot, Store, Time, TimerId, step, step_in, step_with,
+    SeqSlot, Slot, Store, Time, TimerId, step, step_in, step_with,
 };
 
 const A: NodeId = NodeId::new(1);
@@ -1072,4 +1072,174 @@ fn a_protocol_that_keeps_nothing_reads_zero() {
     let mut cx: Cx<'_, (), Total, Infallible, Total, u32> =
         Cx::new(&mut sink, Time::ZERO, &mut r, &mut st, &mut timers, &mut quiet);
     cx.with_child(|(): ()| (), |t: Total| t, |ccx| assert_eq!(ccx.storage().writes(), 0));
+}
+
+// ---------------------------------------------------------------- compaction
+
+/// Three appends and a record, then a compaction keeping only the even entries.
+fn compacted() -> MemStore<u32, u32> {
+    let mut st = MemStore::default();
+    st.set(1);
+    for e in [10, 11, 12] {
+        st.append(e);
+    }
+    st.compact(2, &|e| e % 2 == 0);
+    st
+}
+
+#[test]
+fn a_compaction_hides_what_it_retires_and_keeps_what_survives() {
+    let st = compacted();
+    assert_eq!(st.read_from(Position::START), vec![&10, &12], "the odd entry is retired");
+    assert_eq!(st.read_from(Position(1)), vec![&12], "and survivors keep their positions");
+    assert_eq!(st.get(), Some(&2), "the metadata is the compaction's");
+    assert_eq!(st.held(), 3, "retired, not deleted: all three are still on disk");
+    assert_eq!(st.len(), 2);
+}
+
+#[test]
+fn appending_after_a_compaction_continues_the_sequence() {
+    let mut st = compacted();
+    assert_eq!(st.end(), Position(3), "a compaction does not move the end");
+    assert_eq!(st.append(13), Position(3), "the next append takes the position it always would");
+}
+
+#[test]
+fn a_compaction_is_counted_apart() {
+    let mut st: MemStore<u32, u32> = MemStore::default();
+    st.set(1);
+    st.compact(2, &|_| true);
+    st.append(3);
+    assert_eq!(st.writes(), 2, "a write, a compaction, a write: two writes");
+    assert_eq!(st.compactions(), 1, "and one compaction");
+}
+
+#[test]
+fn a_protocol_cannot_collect() {
+    // The interface a protocol sees is `Store`; collection is `MemStore`'s, and only a driver holds
+    // one. Asserted by what compiles: every collecting call below is on the concrete store.
+    fn through_the_interface(s: &mut dyn Store<u32, u32>) {
+        s.compact(3, &|_| false);
+    }
+    let mut st = compacted();
+    through_the_interface(&mut st);
+    assert_eq!(st.held(), 3, "compacting through the interface retired, and removed nothing");
+    let numbers: Vec<u64> = st.uncollected().collect();
+    let removed: u64 = numbers.into_iter().map(|n| st.collect(n)).sum();
+    assert_eq!(removed, 3, "the driver's collection is what removes them");
+    assert_eq!(st.held(), 0);
+}
+
+#[test]
+fn collection_removes_exactly_what_was_retired() {
+    let mut st = compacted();
+    let n = st.uncollected().next().expect("the compaction retired something");
+    assert_eq!(st.collect(n), 1);
+    assert_eq!(st.held(), 2, "the survivors stay");
+    assert_eq!(st.read_from(Position::START), vec![&10, &12]);
+    assert_eq!(st.collect(n), 0, "collecting twice removes nothing more");
+}
+
+#[test]
+fn taking_back_an_uncollected_compaction_restores_what_it_retired() {
+    let mut st = compacted();
+    let taken = st.truncate(1);
+    assert_eq!(taken.compactions, 1);
+    assert_eq!(taken.writes, 0);
+    assert!(!taken.past_collection);
+    assert_eq!(st.get(), Some(&1), "the metadata before the compaction");
+    assert_eq!(st.read_from(Position::START), vec![&10, &11, &12], "and every entry");
+    assert_eq!((st.writes(), st.compactions()), (4, 0), "the write count is unchanged");
+    assert_eq!(st.uncollected().count(), 0, "nothing is left for the driver to collect");
+}
+
+#[test]
+fn taking_back_a_collected_compaction_reports_reaching_past_it() {
+    let mut st = compacted();
+    let n = st.uncollected().next().unwrap();
+    st.collect(n);
+    let taken = st.truncate(1);
+    assert!(taken.past_collection, "the retired entry was already gone");
+    assert_eq!(st.get(), Some(&1), "the metadata reverts");
+    assert_eq!(
+        st.read_from(Position::START),
+        vec![&10, &12],
+        "without the entry: a state this store never held"
+    );
+}
+
+#[test]
+fn truncation_counts_writes_and_compactions_as_records() {
+    let mut st = compacted();
+    st.append(13);
+    let taken = st.truncate(3);
+    assert_eq!((taken.writes, taken.compactions), (2, 1), "an append, the compaction, an append");
+    assert_eq!(st.read_from(Position::START), vec![&10, &11], "a prefix of what was written");
+    assert_eq!(st.end(), Position(2));
+}
+
+/// The parent's sequence: its own entries and its child's, in one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Both {
+    Mine(u32),
+    Childs(u32),
+}
+
+const BOTH: SeqSlot<Both, u32> = SeqSlot {
+    wrap: Both::Childs,
+    project: |e| match e {
+        Both::Childs(c) => Some(c),
+        Both::Mine(_) => None,
+    },
+};
+
+#[test]
+fn a_childs_compaction_keeps_the_parents_entries_and_carries_its_metadata() {
+    let mut st: MemStore<HolderMeta, Both> = MemStore::default();
+    st.set(HolderMeta { mine: 5, child: None });
+    st.append(Both::Mine(1));
+
+    let mut inbox: Vec<u32> = Vec::new();
+    let mut sink: Vec<Effect<u32, u32>> = Vec::new();
+    let mut r = rng(0);
+    let mut timers = 0;
+    let mut quiet = NoNotes;
+    let mut cx: Cx<'_, u32, u32, Infallible, HolderMeta, Both> =
+        Cx::new(&mut sink, Time::ZERO, &mut r, &mut st, &mut timers, &mut quiet);
+    cx.with_durable_child(core::convert::identity, &mut inbox, CHILD_SLOT, BOTH, |ccx| {
+        ccx.storage().append(7);
+        ccx.storage().append(8);
+        ccx.storage().compact(KeptMeta { seen: 9 }, &|_| false);
+        assert!(ccx.storage().read_from(Position::START).is_empty(), "the child's are retired");
+    });
+    st.append(Both::Mine(2));
+
+    assert_eq!(
+        st.read_from(Position::START),
+        vec![&Both::Mine(1), &Both::Mine(2)],
+        "every parent entry kept, none of the child's"
+    );
+    assert_eq!(
+        st.get(),
+        Some(&HolderMeta { mine: 5, child: Some(KeptMeta { seen: 9 }) }),
+        "the child's part replaced, the parent's own unchanged"
+    );
+    assert_eq!(st.compactions(), 1, "one compaction, not two");
+}
+
+#[test]
+fn a_metadata_only_child_compacts_without_retiring_anything() {
+    let mut st: MemStore<HolderMeta, Infallible> = MemStore::default();
+    let mut inbox: Vec<u32> = Vec::new();
+    let mut sink: Vec<Effect<u32, u32>> = Vec::new();
+    let mut r = rng(0);
+    let mut timers = 0;
+    let mut quiet = NoNotes;
+    let mut cx: Cx<'_, u32, u32, Infallible, HolderMeta, Infallible> =
+        Cx::new(&mut sink, Time::ZERO, &mut r, &mut st, &mut timers, &mut quiet);
+    cx.with_durable_child_consuming(core::convert::identity, &mut inbox, CHILD_SLOT, |ccx| {
+        ccx.storage().compact(KeptMeta { seen: 4 }, &|_| false);
+    });
+    assert_eq!(st.get(), Some(&HolderMeta { mine: 0, child: Some(KeptMeta { seen: 4 }) }));
+    assert_eq!((st.writes(), st.compactions()), (0, 1));
 }
