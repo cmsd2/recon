@@ -246,6 +246,26 @@
 //! then does `ballot_num` move. Minting a higher ballot on every timeout would discard phase-two
 //! work already accepted under the current ballot and learn nothing a rerun does not.
 //!
+//! **A rerun under the same ballot owes Invariant C1 something the figure never had to state.** In
+//! Figure 7 a ballot is adopted once, so its commanders are spawned once, and "at most one commander
+//! per ⟨b, s⟩" follows from the code's shape. A rerun adopts the same ballot a second time, and
+//! `pmax` over the second majority need not agree with what the first adoption commanded: if no
+//! acceptor in it accepted the leader's own `p2a`, and one holds a lower ballot's command for the
+//! slot, `pmax` names that command. Sending it would put two commands under one ⟨b, s⟩, and a later
+//! leader that hears both, at equal ballots, keeps whichever answer arrived first — so it can choose
+//! a second value for a slot already decided. A fully running leader is shielded by its own
+//! acceptor, which accepts each of its `p2a` at once and answers its phase one first; a recovering
+//! leader, whose acceptor withholds both, is not.
+//!
+//! So the leader keeps what it has commanded under its current ballot, cleared only when the ballot
+//! changes, and an adoption lays that over `pmax`. That is safe because the first adoption under the
+//! ballot already made the commanded value the one the ballot may choose, and by C1 anything accepted
+//! under the ballot for the slot is that value. The gap was found by writing the proof of agreement
+//! out in full, which takes C1 as a hypothesis and could not discharge it on this path; no mutation
+//! could have found it, because the clause it needed did not exist to be removed.
+//! `a_leader_rerunning_phase_one_under_its_own_ballot_never_commands_a_second_value_for_a_slot` is
+//! the schedule, and `synod-rerun-forgets-commanded` the mutation registered against it.
+//!
 //! The fourth violation is in the replica: if no decision arrives for a slot, every replica stops
 //! applying from that slot, `slot_out` stops moving, `WINDOW` fills and the system wedges. Its fix
 //! has two halves. The replica re-proposes after a timeout, which is `multi_paxos_replica`'s; and
@@ -1008,6 +1028,13 @@ pub struct MultiPaxosSynod<
     /// The commanders, keyed by slot **within the current ballot** — Invariant C1. Cleared when the
     /// ballot changes, which is what makes the key a slot rather than a `⟨ballot, slot⟩` pair.
     commanders: BTreeMap<Slot, Commander<C>>,
+    /// Every command this leader has sent a `p2a` for under its **current** ballot, by slot —
+    /// Invariant C1 across a rerun of phase one. Cleared when the ballot changes, as `commanders`
+    /// is; unlike `commanders`, kept when the phase-two escalation clears them and reruns phase one
+    /// under the same ballot. `adopted` lays it over `pmax`, so a rerun never commands a second
+    /// value for a slot this ballot has already commanded. See the module documentation's section
+    /// on the escalation.
+    commanded: BTreeMap<Slot, C>,
     /// Every decision this process has learned, so that a `Propose` for a decided slot can be
     /// answered with the decision instead of ignored. Not on any figure; see the module
     /// documentation on why the answer is what makes a re-proposal a recovery rather than a loop,
@@ -1083,6 +1110,7 @@ impl<C: Clone, X: Clone, L: VolatileLink<SynodMsg<C, X>>> MultiPaxosSynod<C, X, 
             proposals: BTreeMap::new(),
             scout: None,
             commanders: BTreeMap::new(),
+            commanded: BTreeMap::new(),
             decided: BTreeMap::new(),
             trusted: None,
             round_written: None,
@@ -1188,7 +1216,10 @@ impl<C: Clone, X: Clone, L: VolatileLink<SynodMsg<C, X>>> MultiPaxosSynod<C, X, 
     /// Leading is deliberately *not* gated on recovery. A leader adopts phase one from a majority of
     /// *other* acceptors and counts none of its own votes it withholds here, so a leader with an
     /// unvouched — even a silently truncated — record proposes only what an honest majority already
-    /// held. Gating leadership too would deadlock a run in which Ω trusts a process that can never
+    /// held. That argument needs Invariant C1 across a rerun of phase one under the same ballot:
+    /// withholding its own votes is exactly what stops this leader's acceptor from carrying its own
+    /// commands into the rerun's majority, and `commanded` is what carries them instead. Gating
+    /// leadership too would deadlock a run in which Ω trusts a process that can never
     /// finish recovering, because a member it waits on is gone for good: the stated cost is that
     /// such a process stays a learner, not that the whole cluster stops.
     fn may_answer(&self) -> bool {
@@ -1387,8 +1418,10 @@ where
     /// `∀α ∈ acceptors : send(α, ⟨p2a, self(), ⟨b, s, c⟩⟩)`, and the figure's `var` line.
     fn start_commander(&mut self, slot: Slot, command: C, cx: &mut ProtoCx<'_, Self>) {
         let ballot = self.leader_ballot;
-        // Invariant C1: at most one commander for ⟨b, s⟩. The map key enforces it within a ballot,
-        // and the ballot changing clears the map.
+        // Invariant C1: at most one command for ⟨b, s⟩. The map key enforces it among live
+        // commanders, the ballot changing clears the map, and `commanded` carries it across the
+        // escalation, which clears the commanders without changing the ballot.
+        self.commanded.insert(slot, command.clone());
         self.commanders.insert(
             slot,
             Commander {
@@ -1505,6 +1538,19 @@ where
                 self.proposals.insert(slot, command);
             }
         }
+        // Invariant C1 across a rerun. An adoption under a ballot this leader has already commanded
+        // under — the phase-two escalation reruns phase one without changing the ballot — must not
+        // replace what it already sent: an acceptor outside the new majority may hold it, and pmax
+        // over a majority that missed it can name a lower ballot's command. The first adoption under
+        // this ballot already made the commanded value the safe one for it, and by C1 anything
+        // accepted under this ballot for the slot is that value. So what was commanded wins.
+        //
+        // `synod-rerun-forgets-commanded` is the mutation the safety guard compiles against this.
+        if !cfg!(feature = "synod-rerun-forgets-commanded") {
+            for (slot, command) in &self.commanded {
+                self.proposals.insert(*slot, command.clone());
+            }
+        }
         self.active = true;
         // §4.2: "This slot number must be included in `p1b` messages so that leaders can skip the
         // lower numbered slots." **This is the clause the collection's safety rests on.** An
@@ -1515,6 +1561,7 @@ where
         // `synod-skip-collected` is the mutation the safety guard compiles against this line.
         if !cfg!(feature = "synod-skip-collected") {
             self.proposals.retain(|slot, _| *slot >= collected);
+            self.commanded.retain(|slot, _| *slot >= collected);
             if collected > self.collected {
                 self.collected = collected;
                 self.store(cx);
@@ -1540,6 +1587,7 @@ where
         // The ballot changed, so every commander was running under the old one. C1 keys on the
         // ballot; the map keys on the slot, and this is what keeps the two in step.
         self.commanders.clear();
+        self.commanded.clear();
         self.scout = None;
         if self.is_trusted() && !self.stopped {
             let ballot = self.leader_ballot;
@@ -1712,7 +1760,8 @@ where
         if stalled {
             // Phase 2, lost `preempt`: a majority may hold a higher ballot, in which case no `p2a`
             // can ever reach one and resending is a loop. Go back to phase one, same ballot — the
-            // `p1b` answers are how the higher ballot is learnt.
+            // `p1b` answers are how the higher ballot is learnt. `commanded` is kept: the rerun's
+            // adoption must command again what this ballot already commanded (Invariant C1).
             self.active = false;
             self.commanders.clear();
             let ballot = self.leader_ballot;
@@ -1907,6 +1956,7 @@ where
         cx.storage().compact(record, &|a: &Accepted<C>| a.slot >= wm);
         self.accepted.retain(|slot, _| *slot >= wm);
         self.proposals.retain(|slot, _| *slot >= wm);
+        self.commanded.retain(|slot, _| *slot >= wm);
         self.decided.retain(|slot, _| *slot >= wm);
         cx.note(Note::CollectedBelow { slot: wm });
     }

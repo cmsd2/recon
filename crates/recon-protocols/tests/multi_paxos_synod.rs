@@ -2040,6 +2040,154 @@ fn is_majority_of(held: usize, acceptors: usize) -> bool {
     held * 2 > acceptors
 }
 
+/// Deliver what `keep` accepts, one message at a time, to a fixed point — **a process's messages to
+/// itself first**, as the simulator delivers a hand-off at the instant it is made and before
+/// anything that crossed the network. Every `p2a` taken off the wire is logged, delivered or not:
+/// what a leader *sent* is what Invariant C1 is about.
+fn deliver_logging_p2a(
+    h: &mut Hand,
+    sent: &mut Vec<(NodeId, Pvalue<u32>)>,
+    keep: impl Fn(NodeId, NodeId, &Msg) -> bool,
+) {
+    for _ in 0..10_000 {
+        if h.wire.is_empty() {
+            return;
+        }
+        let i = h.wire.iter().position(|(f, t, _)| f == t).unwrap_or(0);
+        let (from, to, msg) = h.wire.remove(i);
+        if let Wire::Synod(SynodMsg::P2a { pvalue }) = &msg {
+            sent.push((from, pvalue.clone()));
+        }
+        if keep(from, to, &msg) {
+            h.event(to, Event::Msg { from, msg });
+        }
+    }
+    panic!("the wire never drained");
+}
+
+#[test]
+fn a_leader_rerunning_phase_one_under_its_own_ballot_never_commands_a_second_value_for_a_slot() {
+    // Invariant C1: for any ballot b and slot s, at most one command is sent in a p2a under
+    // ⟨b, s⟩ — which is what gives A4. The sweep's phase-two escalation restarts phase one under the
+    // *same* ballot, and `adopted` then overwrites `proposals[s]` with `pmax` of the new majority.
+    // If that majority does not include an acceptor holding what this leader already commanded
+    // under b, pmax can name a different command, and the leader commands it under the same b.
+    //
+    // The leader's own acceptor normally closes that gap — it accepts its own p2a at the instant it
+    // is sent and answers every later phase one first. A *recovering* leader withholds its own
+    // votes but still leads (`may_answer`), so with five acceptors the gap is open:
+    //
+    //   E = λ, recovering, never hears every HelloAck; its own acceptor answers nothing.
+    //   A accepted ⟨(0,D), 1, 777⟩ under an earlier, lower ballot. Not chosen.
+    //   Phase one at b from {B, C, D}: nothing for slot 1. E proposes 111; only B accepts it.
+    //   The commander stalls; the sweep restarts phase one under b. {A, C, D} answer; A reports
+    //   777; pmax picks it. Without `commanded`, E sends p2a ⟨b, 1, 777⟩ — the C1 violation — and
+    //   A, C, D choose it. B, holding ⟨b, 1, 111⟩, later leads. Its own answer arrives first, ties
+    //   A's at b, and `keep_max` keeps the first: it commands 111 and a majority chooses it — S1.
+    //   With it, the rerun commands 111 again, and 111 is all that is ever chosen.
+    let mut h = Hand::new(&FIVE);
+    let mut p2a: Vec<(NodeId, Pvalue<u32>)> = Vec::new();
+    let hello_ack_to_e =
+        |to: NodeId, msg: &Msg| to == E && matches!(msg, Wire::Synod(SynodMsg::HelloAck { .. }));
+
+    // An earlier leader at a low ballot got A, and A alone, to accept 777 for slot 1.
+    let b0 = Ballot { round: 0, leader: D };
+    let pvalue = Pvalue { ballot: b0, slot: 1, command: 777 };
+    h.event(A, Event::Msg { from: D, msg: Wire::Synod(SynodMsg::P2a { pvalue }) });
+    assert_eq!(h.at(A).accepted_for(1), Some((b0, &777)));
+    h.wire.retain(|(f, t, _)| *f != A || *t != D);
+
+    // E crashes and restarts with its storage. It is now recovering: it answers no p1a or p2a until
+    // every member has answered its announcement, and the HelloAcks to it are lost.
+    h.nodes.insert(E, synod_over(&FIVE)(E));
+    h.timers.get_mut(&E).expect("a member").clear();
+    h.wire.retain(|(f, t, _)| *f != E && *t != E);
+    h.event(E, Event::Recovery);
+    assert!(h.at(E).is_recovering());
+
+    // Phase one at E's ballot, answered by B, C and D; A hears nothing from E and says nothing.
+    for _ in 0..8 {
+        deliver_logging_p2a(&mut h, &mut p2a, |from, to, msg| {
+            !hello_ack_to_e(to, msg) && !(matches!(msg, Wire::Synod(_)) && (from == A || to == A))
+        });
+        if h.at(E).is_active() {
+            break;
+        }
+        h.advance(timing().retransmit);
+        h.tick(E);
+    }
+    assert!(h.at(E).is_active() && h.at(E).is_recovering(), "E leads while still recovering");
+    let b = h.at(E).leader_ballot();
+    assert!(b > b0);
+
+    // E proposes 111 for slot 1. Only B's copy of the p2a arrives.
+    h.propose(E, 1, 111);
+    deliver_logging_p2a(&mut h, &mut p2a, |_, to, msg| {
+        !hello_ack_to_e(to, msg)
+            && !(matches!(msg, Wire::Synod(SynodMsg::P2a { .. })) && to != B && to != E)
+    });
+    assert_eq!(h.at(B).accepted_for(1), Some((b, &111)), "B accepted ⟨b, 1, 111⟩");
+    assert!(h.at(E).commanded_slots().any(|s| s == 1), "and E's commander still waits");
+
+    // The commander outlives `escalate_after`: the sweep restarts phase one under the same ballot.
+    let commanded_under_b = |p2a: &[(NodeId, Pvalue<u32>)]| {
+        p2a.iter().filter(|(from, p)| *from == E && p.ballot == b && p.slot == 1).count()
+    };
+    let before_rerun = commanded_under_b(&p2a);
+    h.advance(timing().detect_after);
+    h.tick(E);
+    assert!(h.at(E).is_scouting(), "the escalation restarted phase one");
+    assert_eq!(h.at(E).leader_ballot(), b, "under the same ballot");
+
+    // B is unreachable from here on; A, C and D answer.
+    deliver_logging_p2a(&mut h, &mut p2a, |_, to, msg| {
+        !hello_ack_to_e(to, msg) && !(to == B && matches!(msg, Wire::Synod(_)))
+    });
+    // Non-vacuity: the rerun's phase one completed and E commanded slot 1 under b again, after a
+    // majority including A, which holds 777 under a lower ballot, had answered it.
+    assert!(
+        commanded_under_b(&p2a) > before_rerun,
+        "the rerun adopted and commanded slot 1 under b a second time"
+    );
+
+    // B now leads. Starved of heartbeats it suspects everyone above it and trusts itself.
+    for _ in 0..8 {
+        if h.at(B).is_active() && h.decisions_at(B).iter().any(|(s, _)| *s == 1) {
+            break;
+        }
+        h.advance(timing().detect_after);
+        h.tick(B);
+        deliver_logging_p2a(&mut h, &mut p2a, |_, to, msg| {
+            !hello_ack_to_e(to, msg) && !(to == B && matches!(msg, Wire::Detector(_)))
+        });
+    }
+
+    // Non-vacuity: the leader under test really was recovering throughout, so its own acceptor
+    // really did withhold.
+    assert!(h.at(E).is_recovering(), "E never finished recovering");
+    assert!(
+        h.all_decisions().iter().any(|(_, slot, _)| *slot == 1),
+        "something was decided for slot 1, so agreement was tested"
+    );
+
+    let mut commanded: BTreeMap<(Ballot, Slot), BTreeSet<u32>> = BTreeMap::new();
+    for (_, p) in &p2a {
+        commanded.entry((p.ballot, p.slot)).or_default().insert(p.command);
+    }
+    let c1: Vec<_> = commanded.iter().filter(|(_, cs)| cs.len() > 1).collect();
+    let mut decided: BTreeMap<Slot, BTreeSet<u32>> = BTreeMap::new();
+    for (_, slot, command) in h.all_decisions() {
+        decided.entry(slot).or_default().insert(command);
+    }
+    let s1: Vec<_> = decided.iter().filter(|(_, cs)| cs.len() > 1).collect();
+    assert!(
+        c1.is_empty() && s1.is_empty(),
+        "C1 (one command per ⟨ballot, slot⟩ in p2a): violated at {c1:?}; \
+         S1 (one decision per slot): violated at {s1:?}; decisions: {:?}",
+        h.all_decisions(),
+    );
+}
+
 #[test]
 fn a_proposal_forwarded_to_a_crashed_process_is_lost() {
     // The cost of colocation, tested rather than assumed: a proposal now goes to one process, so a

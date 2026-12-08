@@ -40,6 +40,14 @@ ballot first learns what the previous majority accepted and adopts it as its own
 - **WHEN** a run chooses proposals while fewer than half the acceptors crash
 - **THEN** no two processes learn different proposals for any slot
 
+#### Scenario: Running phase one again under the same ballot commands nothing new for a slot
+
+- **WHEN** a leader has sent a proposal for a slot under its ballot, and then runs phase one again
+  under that same ballot, and the majority that answers holds a different proposal for the slot
+  under a lower ballot but not the leader's own
+- **THEN** the leader proposes for that slot, under that ballot, only what it already sent, so no
+  two different proposals are ever sent under one ballot for one slot
+
 ### Requirement: A chosen proposal is one that some process proposed
 
 Where a process learns that a proposal has been chosen for a slot, some process SHALL have proposed
