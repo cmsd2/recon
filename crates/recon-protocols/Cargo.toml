@@ -22,6 +22,7 @@ synod-ignore-pmax = []
 synod-accept-below-promise = []
 synod-skip-collected = []
 synod-vote-before-answered = []
+synod-rerun-forgets-commanded = []
 # A reconfiguration that owns slots from the one after it, not `WINDOW` slots later.
 replica-reconfigure-at-once = []
 

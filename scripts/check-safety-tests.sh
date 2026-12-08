@@ -35,6 +35,11 @@
 #                                 would then vote with a promise it no longer holds, and where its
 #                                 stale vote lands in the intersection of two majorities the slot
 #                                 splits. The wait is what turns a lost write into a detected one.
+#   synod-rerun-forgets-commanded a leader that reruns phase one under its own ballot, after the
+#                                 phase-two escalation, lets pmax replace what it already commanded
+#                                 under that ballot. Invariant C1 then fails: two different commands
+#                                 go out under one ⟨ballot, slot⟩, and a later leader breaking the
+#                                 tie between them can choose a second value for a decided slot.
 #
 # Registered per mutation rather than in one list, because the two are evidence for different
 # clauses and a test that cannot detect one may be perfectly good evidence for the other. What the
@@ -152,10 +157,20 @@ a_member_gone_for_good_keeps_a_recovered_process_a_learner
 NAMES
 )
 
+# Every test that must go red when a rerun of phase one under the leader's own ballot forgets what
+# it already commanded under that ballot. Found by writing the proof of agreement, which needs C1 as
+# a hypothesis and could not discharge it on this path; no earlier mutation could have caught it,
+# because the clause did not exist to be removed.
+REGISTERED_rerun_forgets_commanded=$(cat <<'NAMES'
+a_leader_rerunning_phase_one_under_its_own_ballot_never_commands_a_second_value_for_a_slot
+NAMES
+)
+
 audit synod-ignore-pmax "$REGISTERED_ignore_pmax"
 audit synod-accept-below-promise "$REGISTERED_accept_below_promise"
 audit synod-skip-collected "$REGISTERED_skip_collected"
 audit synod-vote-before-answered "$REGISTERED_vote_before_answered"
+audit synod-rerun-forgets-commanded "$REGISTERED_rerun_forgets_commanded"
 
 # Every test that must go red when a reconfiguration takes effect at the slot after it rather than
 # `WINDOW` slots later. That window is the whole argument for running configurations with different
