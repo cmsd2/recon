@@ -496,13 +496,14 @@
 //!
 //! The wait is for every member and not a majority because the sole witness may be the one leader
 //! outside any majority the recovered process could assemble. **Its cost is stated**: a member gone
-//! for good while another recovers keeps the recovering one a learner, until reconfiguration —
-//! which is also the way a replaced server rejoins, under a new identity. Swapping an identity
-//! underneath a fixed configuration is unsound for the acceptor role, because majorities of two
-//! different acceptor sets need not intersect; the source's own answer is §5's Cheap Paxos, which
-//! "reconfigures the system replacing the suspected acceptor with a fresh one", decided in a slot
-//! like any other command. There are no such slots until reconfiguration exists, so the membership
-//! here is **fixed for the run**.
+//! for good while another recovers keeps the recovering one a learner in this instance, until a
+//! reconfiguration removes the member — which is also the way a replaced server rejoins, under a new
+//! identity. Swapping an identity underneath a fixed configuration is unsound for the acceptor role,
+//! because majorities of two different acceptor sets need not intersect; the source's own answer is
+//! §5's Cheap Paxos, which "reconfigures the system replacing the suspected acceptor with a fresh
+//! one", decided in a slot like any other command. So the membership here is **fixed for the
+//! instance**: changing it is the replica's, which runs one instance per configuration and routes
+//! each slot to the instance owning it — see `multi_paxos_replica`'s section on reconfiguration.
 //!
 //! What the handshake cannot catch, and says so: a witness that has itself lost its memory of the
 //! count. `seen` is written only when the record is written for another reason, so a witness that

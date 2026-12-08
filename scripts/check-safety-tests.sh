@@ -44,8 +44,8 @@
 # Adding a safety test: run this, see it named under "detects it but is not registered", and add
 # it under the mutation it caught. Losing a name from the failures is the guard firing.
 #
-# Not part of ./scripts/check.sh: it rebuilds the crate under two features and runs the suite twice.
-# Run it when touching `multi_paxos_synod.rs` or its suite.
+# Not part of ./scripts/check.sh: it rebuilds the crate under each feature and runs a suite under
+# each. Run it when touching `multi_paxos_synod.rs`, `multi_paxos_replica.rs`, or their suites.
 #
 # Usage: ./scripts/check-safety-tests.sh
 
@@ -84,13 +84,13 @@ trap 'rm -f "$out"' EXIT
 fail=0
 
 audit() {
-    local feature=$1 registered=$2
+    local feature=$1 registered=$2 suite=${3:-$SUITE}
 
     echo
-    echo "Running the Synod suite with --features $feature ..."
+    echo "Running the $suite suite with --features $feature ..."
     # The suite is expected to fail; a non-zero status is the point. What would be an error is
     # failing to build, which is why the compiler's own complaints are still surfaced.
-    cargo test -p recon-protocols --features "$feature" --test "$SUITE" --no-fail-fast \
+    cargo test -p recon-protocols --features "$feature" --test "$suite" --no-fail-fast \
         >"$out" 2>&1 || true
 
     if grep -qE '^error\[|^error: could not compile' "$out"; then
@@ -156,6 +156,18 @@ audit synod-ignore-pmax "$REGISTERED_ignore_pmax"
 audit synod-accept-below-promise "$REGISTERED_accept_below_promise"
 audit synod-skip-collected "$REGISTERED_skip_collected"
 audit synod-vote-before-answered "$REGISTERED_vote_before_answered"
+
+# Every test that must go red when a reconfiguration takes effect at the slot after it rather than
+# `WINDOW` slots later. That window is the whole argument for running configurations with different
+# acceptors: without it the old configuration may already hold a proposal for a slot the new one now
+# owns, and both decide it. The test holds back the old configuration's decision for that slot from
+# one replica, which is the schedule the seeded suites never happen to produce.
+REGISTERED_reconfigure_at_once=$(cat <<'NAMES'
+two_configurations_never_decide_one_slot
+NAMES
+)
+
+audit replica-reconfigure-at-once "$REGISTERED_reconfigure_at_once" multi_paxos_replica
 
 echo
 if [ "$fail" -ne 0 ]; then

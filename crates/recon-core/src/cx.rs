@@ -1,7 +1,8 @@
 //! Where a protocol's effects go, and how it is told the time.
 
 use crate::store::{
-    FullSlotStore, KeyedSlot, KeyedSlotStore, NoStore, SeqSlot, Slot, SlotStore, Store,
+    FullSlotStore, KeyedFullSlotStore, KeyedSeqSlot, KeyedSlot, KeyedSlotStore, NoStore, SeqSlot,
+    Slot, SlotStore, Store,
 };
 use crate::{Effect, NodeId, Time, TimerId};
 use core::convert::Infallible;
@@ -356,6 +357,31 @@ impl<'a, M, I, N, Me, En> Cx<'a, M, I, N, Me, En> {
     /// is one fewer thing to reason about, and its signature says it cannot; this exists because the
     /// fail-recovery total-order broadcast keeps a durable record of its own and composes a child
     /// that appends, which nothing did before.
+    /// [`Cx::with_durable_child`], for one member of a *family* of children that keep metadata and
+    /// append: its record is a keyed part of this protocol's, and its entries a keyed part of this
+    /// protocol's one sequence. See [`KeyedSeqSlot`].
+    pub fn with_keyed_durable_child<CM, CI, CMe, CEn, K>(
+        &mut self,
+        msg: impl Fn(CM) -> M,
+        collected: &mut Vec<CI>,
+        slot: KeyedSlot<Me, CMe, K>,
+        entries: KeyedSeqSlot<En, CEn, K>,
+        key: K,
+        f: impl FnOnce(&mut Cx<'_, CM, CI, N, CMe, CEn>),
+    ) {
+        let mut sink = ConsumeSink { parent: &mut *self.sink, collected, msg, child: PhantomData };
+        let mut store = KeyedFullSlotStore { parent: &mut *self.store, slot, entries, key };
+        let mut child = Cx {
+            sink: &mut sink,
+            now: self.now,
+            rng: &mut *self.rng,
+            store: &mut store,
+            next_timer: &mut *self.next_timer,
+            notes: &mut *self.notes,
+        };
+        f(&mut child);
+    }
+
     pub fn with_durable_child<CM, CI, CMe, CEn>(
         &mut self,
         msg: impl Fn(CM) -> M,

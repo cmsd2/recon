@@ -11,7 +11,7 @@
 //! or another child — and a borrow held across that would not compile. [`Child::reclaim`] puts the
 //! allocation back so it is reused across events, which is what `tests/alloc_probe.rs` measures.
 
-use crate::store::{KeyedSlot, SeqSlot, Slot};
+use crate::store::{KeyedSeqSlot, KeyedSlot, SeqSlot, Slot};
 use crate::{Cx, ProtoCx, Protocol};
 use core::convert::Infallible;
 use core::ops::{Deref, DerefMut};
@@ -121,6 +121,23 @@ impl<P: Protocol> Child<P> {
         let mut inbox = core::mem::take(&mut self.inbox);
         let proto = &mut self.proto;
         cx.with_durable_child(wrap, &mut inbox, slot, entries, |ccx| f(proto, ccx));
+        inbox
+    }
+
+    /// [`Child::run_appending`], for one member of a family keyed by `key`. See
+    /// [`Cx::with_keyed_durable_child`].
+    pub fn run_keyed_appending<M, I, Me, En, K>(
+        &mut self,
+        cx: &mut Cx<'_, M, I, P::Note, Me, En>,
+        wrap: impl Fn(P::Msg) -> M,
+        slot: KeyedSlot<Me, P::Meta, K>,
+        entries: KeyedSeqSlot<En, P::Entry, K>,
+        key: K,
+        f: impl FnOnce(&mut P, &mut ProtoCx<'_, P>),
+    ) -> Vec<P::Ind> {
+        let mut inbox = core::mem::take(&mut self.inbox);
+        let proto = &mut self.proto;
+        cx.with_keyed_durable_child(wrap, &mut inbox, slot, entries, key, |ccx| f(proto, ccx));
         inbox
     }
 }

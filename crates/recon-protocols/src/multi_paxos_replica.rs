@@ -7,7 +7,9 @@
 //! machine's state, on disk its latest snapshot and at most the snapshot interval's worth of applied
 //! entries after it, plus the core's accepts above its watermark and whatever was retired within the
 //! collection delay. The default machine, [`Log`], is the ordered sequence, takes no snapshot, and
-//! grows with the run for that reason and no other.**
+//! grows with the run for that reason and no other. Membership changes by reconfiguration, and the
+//! consensus instances and schedule a replica holds are bounded by the configurations still in use,
+//! not by how many there have been.**
 //!
 //! §4.2 is applied, and it is worth being clear which half. The section separates state that is
 //! *unnecessary* — the leader's and acceptor's, collected below a watermark once `f + 1` replicas
@@ -141,7 +143,7 @@
 //! | `slot_in`, `slot_out` | fields, counting slots |
 //! | `requests`, `proposals`, `decisions` | fields; `decisions` is append-only, as the page has it |
 //! | `function propose()` | `transfer` plus the send loop in `pump` |
-//! | the `isreconfig` branch in `propose()` | absent — reconfiguration is a later change; the `WINDOW` guard around it is kept |
+//! | the `isreconfig` branch in `propose()` | the schedule: `config_of(slot_in)` names the configuration whose leaders the page would switch to; see the section on reconfiguration |
 //! | `function perform()` | `perform`; `op(state)` is [`StateMachine::apply`] |
 //! | `case ⟨request, c⟩` | [`Cmd::Append`], the port's own |
 //! | `case ⟨decision, s, c⟩` | the child's [`crate::multi_paxos_synod::Ind::Decision`] |
@@ -179,12 +181,10 @@
 //!   worth naming because it is what stops a command being passed over for ever while later ones
 //!   are proposed — the page leaves that to whoever implements the choice.
 //!
-//! - **`WINDOW` is kept and its reason is deferred.** In the source the window exists because a
+//! - **`WINDOW` has both of its reasons.** In the source the window exists because a
 //!   reconfiguration decided in slot `s` takes effect at `s + WINDOW`, so a replica may not propose
-//!   past the last slot whose configuration it knows. Reconfiguration is not built here and the
-//!   membership is fixed for the run, so the guard is a pipeline cap and nothing more. It is kept
-//!   rather than dropped so that R5 reads against the page, and this note is here so that a reader
-//!   does not take the cap for the whole reason.
+//!   past the last slot whose configuration it knows. That reason now applies, and it is the safety
+//!   argument for reconfiguration below. The guard also caps how far the pipeline runs ahead.
 //!
 //! - **§4.2's periodic report, and the catch-up that pays for collecting.** A replica tells the
 //!   consensus beneath it how far it has applied, periodically and not as a consequence of doing
@@ -237,10 +237,11 @@
 //! A process that returns with every write its storage acknowledged resumes the sequence it had
 //! served: each applied entry is appended to the durable sequence **before** `Ordered` is
 //! indicated, so a read after a restart extends what was served before it and never shortens it.
-//! The consensus core's record is a named part of this one — a [`Slot`] for its rewritten half and a
-//! [`SeqSlot`] for its appended accepts — so there is one record and one sequence beneath both, a
-//! crash cannot land between the parent's write and the child's, and the order between an applied
-//! entry and an accept is the store's rather than one reconstructed at recovery.
+//! Each configuration's consensus core's record is a keyed part of this one — a [`KeyedSlot`] for its
+//! rewritten half and a [`KeyedSeqSlot`] for its appended accepts — so there is one record and one
+//! sequence beneath all of them, a crash cannot land between the parent's write and a child's, and the
+//! order between an applied entry and an accept is the store's rather than one reconstructed at
+//! recovery.
 //!
 //! Recovery derives `slot_out` from the last applied entry, rebuilds the duplicate filter and
 //! `decisions` from the retained tail, writes a new **incarnation**, and — once the core beneath
@@ -267,6 +268,53 @@
 //! — a member witnessed a write this process no longer has — is raised again as
 //! [`Ind::StorageScopeEnded`], and this replica applies nothing further. A gap larger than any peer
 //! retains is closed by installing a peer's snapshot.
+//!
+//! # Reconfiguration: the `isreconfig` branch, and one Synod instance per configuration
+//!
+//! The survey: "a client can propose a special reconfiguration command, which is decided in a slot
+//! just like any other command. However, if s is the index of the slot in which a new configuration
+//! is decided, it does not take effect until slot s + WINDOW." A configuration here is a set of
+//! members, each colocated as §4.4 has it — replica, leader and acceptor — and Liu, Chand & Stoller
+//! (2019) note that "the new leaders can be set up with a new set of acceptors". So each
+//! configuration runs its **own** Synod instance, with fresh acceptors, ballots, watermark and Ω, and
+//! the replica sends each proposal to the instance of the configuration owning its slot.
+//!
+//! **Why that is safe, which is the window.** `propose()` proposes for `slot_in` only while
+//! `slot_in < slot_out + WINDOW`. A reconfiguration decided at `s ≤ slot_in − WINDOW` is then below
+//! `slot_out`, so this replica has applied it and knows `slot_in`'s configuration. No proposal for a
+//! slot a new configuration owns ever reaches the old one, so no slot is decided by two instances,
+//! and no intersection between their acceptor sets is needed. `two_configurations_never_decide_one_slot`
+//! holds back one decision to build the schedule this rules out, and the safety guard's
+//! `replica-reconfigure-at-once` shows the same schedule deciding one slot twice without the window.
+//!
+//! **Filling the window.** Until slots `s + 1 … s + WINDOW − 1` are decided the new configuration
+//! cannot take effect, and a quiet run may never decide them. The replica colocated with the active
+//! leader of the configuration owning `slot_out` proposes a no-op for each empty one — when the
+//! reconfiguration is applied, and on every sweep, because that leader may crash inside the window.
+//! No-ops and reconfigurations take a slot and no position, and the machine never sees them.
+//!
+//! **Retiring.** An old configuration's instance is dropped, and its record and accepts retired by
+//! compaction, once this replica has applied its last slot and a collection watermark — its own, or
+//! a later configuration's — has passed it, so that `f + 1` replicas hold every decision it made.
+//!
+//! **What retiring obliges.** Up to `f` members may still be behind, and one that missed the
+//! reconfiguration's own decision knows no other configuration to speak. So a request received in a
+//! configuration this process has retired — a re-proposal or a catch-up — is answered with the
+//! decisions still held, or a snapshot, which carries the schedule, through a link of this layer's
+//! own tagged with the retired epoch. And a replica holding a decision above a slot it has not heard
+//! decided asks a peer on its sweep, since inside one configuration the next leader's phase one would
+//! have recovered that slot, and once it is retired everywhere else nobody will. Both were found by
+//! seeded tests that crashed the old leader inside the window.
+//!
+//! **Joining and leaving.** A joiner is started with the configuration it joins, asks its members for
+//! a snapshot, and takes part from then on. A process in no configuration it still serves — after a
+//! reconfiguration that omits it, once its old configuration is retired — raises [`Ind::Left`], the
+//! end of its membership scope, and applies nothing further.
+//!
+//! **What it cannot do.** Deciding a reconfiguration needs the old configuration's majority, so a
+//! configuration that has already lost its majority cannot be reconfigured. And a member gone for good
+//! keeps a recovering one a learner in the old configuration's instance until a reconfiguration
+//! removes it — which is the remedy: the new instance waits only for its own members.
 //!
 //! # Snapshots: §4.2's application state, written down and sent
 //!
@@ -313,13 +361,13 @@
 use core::fmt::Debug;
 use core::time::Duration;
 use recon_core::{
-    Child, NodeId, Position, ProtoCx, Protocol, SeqSlot, Slot as MetaSlot, Time, TimerId, slot,
+    Child, KeyedSeqSlot, KeyedSlot, NodeId, Position, ProtoCx, Protocol, Time, TimerId,
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use crate::Timing;
-use crate::link::{Boundary, VolatileLink};
+use crate::link::{Boundary, LinkInd, VolatileLink};
 use crate::multi_paxos_synod::{self as synod, Accepted, MultiPaxosSynod, Slot, SynodMsg};
 use crate::replicated_state_machine::{
     Installed, Log, ReplicatedStateMachine, RsmInd, StateMachine,
@@ -334,7 +382,8 @@ use crate::total_order_log::{LogInd, TotalOrderLog};
 /// `MultiPaxosReplica::retain`.
 pub const RETAIN: Slot = 64;
 
-/// How far `slot_in` may run ahead of `slot_out` — the source's `WINDOW`.
+/// How far `slot_in` may run ahead of `slot_out` — the source's `WINDOW`, and how many slots after
+/// the one deciding it a reconfiguration takes effect.
 ///
 /// Large enough that several commanders run at once, which is what makes out-of-order decisions
 /// ordinary rather than incidental, and small enough that a stalled slot is visibly a stall.
@@ -346,6 +395,32 @@ pub const WINDOW: Slot = 8;
 /// catch-up, because a replica answers a laggard with a snapshot of its *current* state rather than
 /// its last one taken.
 pub const SNAPSHOT_EVERY: u64 = 32;
+
+/// A configuration's number. The first is zero; each reconfiguration's is one more than the one it
+/// replaces.
+pub type Epoch = u64;
+
+/// The members of a configuration, each colocated as §4.4 has it: a replica, a leader and an
+/// acceptor. One set describes all three.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct Config {
+    pub epoch: Epoch,
+    pub members: BTreeSet<NodeId>,
+}
+
+/// What a command says. Figure 1's `op`, plus the two operations the replica keeps for itself: the
+/// survey's reconfiguration, and the no-op that fills a window so a reconfiguration takes effect
+/// in a run with nothing else to say.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum Op<V> {
+    /// Applied to the state machine, taking a position.
+    App(V),
+    /// `isreconfig(op)`: a new configuration with these members. Takes a slot and no position, and
+    /// the machine never sees it.
+    Reconfigure(BTreeSet<NodeId>),
+    /// Fills a slot. Takes no position.
+    Noop,
+}
 
 /// The source's `c = ⟨κ, cid, op⟩`: who asked, which request of theirs it is, and what it says.
 ///
@@ -366,8 +441,8 @@ pub struct Command<V> {
     pub from: NodeId,
     /// `cid` — which request of that process's this is, across its restarts.
     pub cid: RequestId,
-    /// `op` — what the command says, applied to the state machine.
-    pub value: V,
+    /// `op` — what the command says.
+    pub op: Op<V>,
 }
 
 /// `cid`, as `⟨incarnation, seq⟩`: the incarnation is durable and written once per recovery, the
@@ -382,81 +457,113 @@ pub struct RequestId {
 /// The application state at a slot, with what a replica needs to carry on from it.
 ///
 /// `slot` is the first slot it does not cover and `positions` the first position, which differ by
-/// the commands decided more than once. `dedup` is the decisions for the [`RETAIN`] slots below
-/// `slot`: without it a command decided again just above the snapshot would be applied twice by a
-/// replica that installed this and never saw the first application.
+/// the commands decided more than once and by the reconfigurations and no-ops. `dedup` is the
+/// decisions for the [`RETAIN`] slots below `slot`: without it a command decided again just above
+/// the snapshot would be applied twice by a replica that installed this and never saw the first
+/// application. `schedule` is every configuration still owning a slot, with the first slot each
+/// owns, so a joiner or a laggard learns the membership with the state.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Snapshot<V, S> {
     pub slot: Slot,
     pub positions: u64,
     pub state: S,
     pub dedup: Vec<(Slot, Command<V>)>,
+    pub schedule: Vec<(Config, Slot)>,
 }
 
 /// What a replica over machine `M` ships to a laggard.
 pub type Cargo<V, M> = Snapshot<V, <M as StateMachine<V>>::Snapshot>;
 
-/// This replica's rewritten record — §4.3: its incarnation, the consensus core's record as a named
-/// part of it, and the latest snapshot it took or installed.
+/// This replica's rewritten record — §4.3: its incarnation, each configuration's consensus core's
+/// record as a keyed part of it, the latest snapshot it took or installed, and how far its old
+/// configurations have been retired.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Durable<V, S> {
     /// Written once per recovery, so that a request identifier is never minted twice.
     pub incarnation: u64,
-    /// The core's slot. Written by the core, through [`synod_slot`], and carried across untouched
-    /// when this layer writes its own part.
-    pub synod: Option<synod::Durable>,
+    /// Each configuration's core's record, by epoch. Written by the core, through [`synod_slot`],
+    /// and carried across untouched when this layer writes its own part.
+    pub synod: BTreeMap<Epoch, synod::Durable>,
     /// The application state as of the last snapshot. Taken ones arrive by compaction; installed
     /// ones by an acknowledged write, because the report of how far this replica has applied
     /// reveals them.
     pub snapshot: Option<Snapshot<V, S>>,
+    /// Every configuration below this epoch is retired here: its instance is gone and its records
+    /// with it. Written by the compaction that retires one, so losing it brings the instance back,
+    /// all of its slots decided, to be retired again.
+    pub retired_below: Epoch,
 }
 
 impl<V, S> Default for Durable<V, S> {
     fn default() -> Self {
-        Durable { incarnation: 0, synod: None, snapshot: None }
+        Durable { incarnation: 0, synod: BTreeMap::new(), snapshot: None, retired_below: 0 }
     }
 }
 
-/// One record in the durable sequence: an entry this replica applied, or an accept the core
-/// beneath made. **One sequence**, so the order between them is the store's.
+/// One record in the durable sequence: an entry this replica applied, or an accept one of its
+/// configurations' cores made. **One sequence**, so the order between them is the store's.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Entry<V> {
-    /// `perform` applied `command` at `slot`. Appended before `Ordered` is indicated.
+    /// `perform` applied `command` at `slot`. Appended before anything reveals it — an `Ordered`, a
+    /// configuration taking effect.
     Applied { slot: Slot, command: Command<V> },
-    /// The core's accept record, in this layer's vocabulary.
-    Synod(Accepted<Command<V>>),
+    /// The accept record of the core of configuration `epoch`, in this layer's vocabulary.
+    Synod { epoch: Epoch, accepted: Accepted<Command<V>> },
 }
 
-/// Where the core's rewritten record sits inside this one.
-pub fn synod_slot<V: Clone, S: Clone>() -> MetaSlot<Durable<V, S>, synod::Durable> {
-    slot!(Durable<V, S>, synod)
-}
-
-fn project_synod<V>(entry: &Entry<V>) -> Option<&Accepted<Command<V>>> {
-    match entry {
-        Entry::Synod(accepted) => Some(accepted),
-        Entry::Applied { .. } => None,
+/// Where each configuration's core's rewritten record sits inside this one.
+pub fn synod_slot<V: Clone, S: Clone>() -> KeyedSlot<Durable<V, S>, synod::Durable, Epoch> {
+    KeyedSlot {
+        read: |p, e| p.synod.get(e),
+        write: |p, e, c| {
+            let mut whole = p.cloned().unwrap_or_default();
+            whole.synod.insert(*e, c);
+            whole
+        },
     }
 }
 
-/// Where the core's accept records sit inside this sequence.
-pub fn synod_entries<V>() -> SeqSlot<Entry<V>, Accepted<Command<V>>> {
-    SeqSlot { wrap: Entry::Synod, project: project_synod }
+fn wrap_synod<V>(epoch: &Epoch, accepted: Accepted<Command<V>>) -> Entry<V> {
+    Entry::Synod { epoch: *epoch, accepted }
+}
+
+fn project_synod<'a, V>(entry: &'a Entry<V>, want: &Epoch) -> Option<&'a Accepted<Command<V>>> {
+    match entry {
+        Entry::Synod { epoch, accepted } if epoch == want => Some(accepted),
+        _ => None,
+    }
+}
+
+/// Where each configuration's core's accept records sit inside this sequence.
+pub fn synod_entries<V>() -> KeyedSeqSlot<Entry<V>, Accepted<Command<V>>, Epoch> {
+    KeyedSeqSlot { wrap: wrap_synod, project: project_synod }
 }
 
 /// What the Synod protocol beneath carries for this layer: commands, and this layer's snapshots as
 /// cargo it does not read.
 pub type Carried<V, M = Log<V>> = SynodMsg<Command<V>, Cargo<V, M>>;
 
-/// The consensus this layer runs over. A type alias rather than a parameter: the replica is the
-/// half of Multi-Paxos that Figure 1 describes, and the other half is what it is.
+/// The consensus this layer runs one instance of per configuration. A type alias rather than a
+/// parameter: the replica is the half of Multi-Paxos that Figure 1 describes, and the other half is
+/// what it is.
 pub type Synod<V, M, L> = MultiPaxosSynod<Command<V>, Cargo<V, M>, L>;
+
+/// One configuration's traffic. The epoch is the one wire field this layer adds, and it is per-hop
+/// state: which of this process's instances a message is for.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Tagged<M> {
+    pub epoch: Epoch,
+    pub msg: M,
+}
 
 /// Requests from the layer above.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Cmd<V, R = Position> {
     /// `case ⟨request, c⟩` — submit `value` to be applied everywhere.
     Append(V),
+    /// Submit a new configuration with these members, decided like any other command and taking
+    /// effect `WINDOW` slots after the slot that decides it.
+    Reconfigure(BTreeSet<NodeId>),
     /// Read the ordered sequence from `from` onwards. The page has no such request; see the log
     /// port's documentation. `R` is the machine's [`StateMachine::ReadFrom`], uninhabited for a
     /// machine that is not a log, so a read of one cannot be constructed.
@@ -474,7 +581,13 @@ pub enum Ind<V, O = (), I = crate::replicated_state_machine::NoInstall> {
     Installed { through: Position, install: I },
     /// The answer to a [`Cmd::Read`].
     Contents { from: Position, entries: Vec<V> },
-    /// The scope with `peer` ended at `epoch`, as the Synod protocol beneath reported it.
+    /// Configuration `epoch` now owns the slots: raised after the last command of the one before it
+    /// and before the first of its own.
+    Configured { epoch: Epoch, members: BTreeSet<NodeId> },
+    /// This process is in no configuration it still serves. The end of its membership scope:
+    /// propagated, and nothing further is applied.
+    Left { epoch: Epoch },
+    /// The scope with `peer` ended at `epoch`, as a Synod instance beneath reported it.
     ///
     /// Propagated rather than absorbed: this layer holds no redundancy that outlives a session.
     SessionEnded { peer: NodeId, epoch: u64 },
@@ -488,8 +601,12 @@ pub enum Ind<V, O = (), I = crate::replicated_state_machine::NoInstall> {
 /// A replica's indication over machine `M`.
 pub type IndOf<V, M> = Ind<V, <M as StateMachine<V>>::Out, <M as StateMachine<V>>::Install>;
 
-/// A replicated state machine built on Multi-Paxos: one consensus per slot, under a stable leader
-/// that keeps phase one across all of them, applying each decided command to `M`.
+type SynodCmd<V, M> = synod::Cmd<Command<V>, Cargo<V, M>>;
+type SynodInd<V, M> = synod::Ind<Command<V>, Cargo<V, M>>;
+
+/// A replicated state machine built on Multi-Paxos: one consensus instance per configuration, each
+/// deciding the slots its configuration owns under a stable leader, applying each decided command
+/// to `M`.
 #[derive(Debug)]
 pub struct MultiPaxosReplica<
     V: Clone + Ord + Debug + Serialize + DeserializeOwned,
@@ -511,7 +628,8 @@ pub struct MultiPaxosReplica<
     decisions: BTreeMap<Slot, Command<V>>,
     /// `state` — Figure 1's application, which every replica drives through the same commands.
     machine: M,
-    /// How many commands have been applied, here or within a snapshot: the next [`Position`].
+    /// How many application commands have been applied, here or within a snapshot: the next
+    /// [`Position`].
     positions: u64,
     /// `{decisions[s] : s < slot_out}` within the retention window, indexed. See the departures.
     performed: BTreeSet<Command<V>>,
@@ -526,11 +644,33 @@ pub struct MultiPaxosReplica<
     /// `WINDOW`.
     window: Slot,
     /// Recovered, and not yet told by the core beneath that every member has answered; or told,
-    /// and still asking a peer for what was decided meanwhile.
+    /// and still asking a peer for what was decided meanwhile; or joining, and not yet caught up.
     catching_up: bool,
-    /// The core beneath reported that a member witnessed a write this process no longer has. This
-    /// replica applies nothing further.
+    /// The core beneath reported that a member witnessed a write this process no longer has, or this
+    /// process has left. This replica applies nothing further.
     stopped: bool,
+
+    // ---- configurations ----
+    /// Every configuration still owning a slot, with the first slot it owns, in order. Empty for a
+    /// joiner until its first snapshot.
+    schedule: Vec<(Config, Slot)>,
+    /// The configuration a joiner was started with, before a snapshot tells it where that
+    /// configuration's slots begin.
+    joining: Option<Config>,
+    /// One consensus instance per configuration this process is a member of and still needs.
+    synods: BTreeMap<Epoch, Child<Synod<V, M, L>>>,
+    /// Every configuration below this epoch has been retired here.
+    retired_below: Epoch,
+    /// The latest configuration whose taking effect has been indicated.
+    announced: Option<Epoch>,
+    /// Commands for an instance, made while applying, for `pump` to deliver.
+    outbox: Vec<(Epoch, SynodCmd<V, M>)>,
+    /// What a new instance is built with.
+    timing: Timing,
+    make_link: fn() -> L,
+    /// A link of this layer's own, kept only to answer a laggard still speaking a configuration this
+    /// process has retired. See `answer_retired`.
+    tomb: Child<L>,
 
     // ---- the fourth liveness violation ----
     /// When each outstanding proposal was last handed to the child.
@@ -554,8 +694,6 @@ pub struct MultiPaxosReplica<
     retain: Slot,
     /// The sweep's handle. Compared before acting, because an expiry is offered to every layer.
     tick: Option<TimerId>,
-
-    synod: Child<Synod<V, M, L>>,
 }
 
 impl<V, M> MultiPaxosReplica<V, M>
@@ -563,14 +701,36 @@ where
     V: Clone + Ord + Debug + Serialize + DeserializeOwned,
     M: StateMachine<V>,
 {
-    /// A replica among `peers`, over the session link the Synod protocol defaults to.
+    /// A replica among `peers`, over the session link the Synod protocol defaults to. `peers` and
+    /// this process are configuration zero, owning every slot from the first.
     ///
     /// The re-proposal threshold is derived rather than passed: it must exceed the time a decision
     /// legitimately takes, whose worst case is a leadership change — `detect_after` for Ω to move,
     /// then phase one, then phase two. `detect_after * 3` clears that with room, and it is far below
     /// what filling a `WINDOW` of eight slots would take.
     pub fn new(me: NodeId, peers: impl IntoIterator<Item = NodeId>, timing: Timing) -> Self {
-        let peers: Vec<NodeId> = peers.into_iter().collect();
+        let mut members: BTreeSet<NodeId> = peers.into_iter().collect();
+        members.insert(me);
+        let genesis = Config { epoch: 0, members };
+        let mut r = Self::bare(me, timing);
+        r.schedule.push((genesis.clone(), 1));
+        r.synods.insert(0, Child::new(r.instance(&genesis)));
+        r
+    }
+
+    /// A process joining configuration `config`, which a reconfiguration already decided or about to
+    /// be. It knows the members and not where their slots begin: it asks them for a snapshot, which
+    /// carries the schedule, and takes part from then on. Its acceptor is new in a new instance, so
+    /// it has nothing to forget and may vote at once.
+    pub fn joining(me: NodeId, config: Config, timing: Timing) -> Self {
+        let mut r = Self::bare(me, timing);
+        r.synods.insert(config.epoch, Child::new(r.instance(&config)));
+        r.joining = Some(config);
+        r.catching_up = true;
+        r
+    }
+
+    fn bare(me: NodeId, timing: Timing) -> Self {
         MultiPaxosReplica {
             me,
             slot_in: 1,
@@ -588,6 +748,15 @@ where
             window: WINDOW,
             catching_up: false,
             stopped: false,
+            schedule: Vec::new(),
+            joining: None,
+            synods: BTreeMap::new(),
+            retired_below: 0,
+            announced: None,
+            outbox: Vec::new(),
+            timing,
+            make_link: SessionLink::new,
+            tomb: Child::new(SessionLink::new()),
             proposed_at: BTreeMap::new(),
             repropose_after: timing.detect_after * 3,
             sweep_every: timing.retransmit,
@@ -595,7 +764,6 @@ where
             last_report: Time::ZERO,
             retain: RETAIN,
             tick: None,
-            synod: Child::new(MultiPaxosSynod::new(me, peers, timing)),
         }
     }
 
@@ -638,14 +806,15 @@ where
     V: Clone + Ord + Debug + Serialize + DeserializeOwned,
     M: StateMachine<V>,
     L: VolatileLink<Carried<V, M>>,
+    L::Scope: Clone,
 {
     /// The application state as this process holds it.
     pub fn machine(&self) -> &M {
         &self.machine
     }
 
-    /// How many commands this process has applied, here or within a snapshot — the next
-    /// [`Position`], as a count.
+    /// How many application commands this process has applied, here or within a snapshot — the
+    /// next [`Position`], as a count.
     pub fn len(&self) -> usize {
         self.positions as usize
     }
@@ -654,8 +823,8 @@ where
         self.positions == 0
     }
 
-    /// `slot_out`: the next slot to apply. Diverges from [`MultiPaxosReplica::len`] by exactly the
-    /// number of commands decided in more than one slot.
+    /// `slot_out`: the next slot to apply. Diverges from [`MultiPaxosReplica::len`] by the commands
+    /// decided in more than one slot, and by the reconfigurations and no-ops.
     pub fn slot_out(&self) -> Slot {
         self.slot_out
     }
@@ -696,9 +865,30 @@ where
         self.slot_out
     }
 
-    /// The Synod protocol beneath, for a test that asks who leads.
+    /// The instance of the newest configuration this process is a member of, for a test that asks
+    /// who leads. Panics if it is in none: a test asking that of a process that has left is wrong.
     pub fn synod(&self) -> &Synod<V, M, L> {
-        &self.synod
+        self.synods.values().next_back().map(|c| &**c).expect("a member of some configuration")
+    }
+
+    /// The instance for configuration `epoch`, if this process holds one.
+    pub fn synod_for(&self, epoch: Epoch) -> Option<&Synod<V, M, L>> {
+        self.synods.get(&epoch).map(|c| &**c)
+    }
+
+    /// The epochs of the instances this process holds.
+    pub fn instances(&self) -> impl Iterator<Item = Epoch> + '_ {
+        self.synods.keys().copied()
+    }
+
+    /// Every configuration still owning a slot, with the first slot each owns.
+    pub fn schedule(&self) -> &[(Config, Slot)] {
+        &self.schedule
+    }
+
+    /// The configuration that owns `slot`, if this process knows it.
+    pub fn config_of(&self, slot: Slot) -> Option<&Config> {
+        self.schedule.iter().rev().find(|(_, from)| *from <= slot).map(|(c, _)| c)
     }
 
     /// The incarnation this replica's request identifiers carry. Zero until a first recovery.
@@ -706,19 +896,40 @@ where
         self.incarnation
     }
 
-    /// Whether this replica has stopped: the core beneath reported its storage scope ended.
+    /// Whether this replica has stopped: its storage scope ended, or it left.
     pub fn is_stopped(&self) -> bool {
         self.stopped
     }
 
+    /// A consensus instance for `config`, among its members.
+    fn instance(&self, config: &Config) -> Synod<V, M, L> {
+        MultiPaxosSynod::with_link(
+            self.me,
+            config.members.iter().copied(),
+            self.timing,
+            (self.make_link)(),
+        )
+    }
+
+    /// The first slot configuration `epoch` no longer owns, if a later one has been decided.
+    fn end_of(&self, epoch: Epoch) -> Option<Slot> {
+        self.schedule.iter().find(|(c, _)| c.epoch == epoch + 1).map(|(_, from)| *from)
+    }
+
+    fn mint(&mut self, op: Op<V>) -> Command<V> {
+        let cid = RequestId { incarnation: self.incarnation, seq: self.seq };
+        self.seq += 1;
+        Command { from: self.me, cid, op }
+    }
+
     /// `function propose()`, minus the sending: move what it can from `requests` into `proposals`,
-    /// and hand back what the caller must give the child.
-    ///
-    /// Split in two because the send in Figure 1 goes to a set of leaders and here it goes into a
-    /// child, which needs `&mut self` for the duration — see `pump`.
+    /// and hand back what the caller must give the instance of each slot's configuration.
     ///
     /// ```text
     /// while slot_in < slot_out + WINDOW ∧ ∃c : c ∈ requests do
+    ///   if ∃op : ⟨slot_in − WINDOW, ⟨·, ·, op⟩⟩ ∈ decisions ∧ isreconfig(op) then
+    ///     leaders := op.leaders;
+    ///   end if
     ///   if ∄c' : ⟨slot_in, c'⟩ ∈ decisions then
     ///     requests := requests \ {c};
     ///     proposals := proposals ∪ {⟨slot_in, c⟩};
@@ -728,10 +939,25 @@ where
     /// end while
     /// ```
     ///
-    /// Note where `slot_in` advances: **outside** the `∄c'` arm, so a slot already decided is
-    /// stepped over without spending a request. And note the `while` guard is R5.
-    fn transfer(&mut self, now: Time, cx: &mut ProtoCx<'_, Self>) -> Vec<(Slot, Command<V>)> {
+    /// The `isreconfig` arm is the schedule: a reconfiguration decided at `slot_in − WINDOW` is one
+    /// this replica has applied, since the loop guard keeps `slot_in − WINDOW` below `slot_out`, so
+    /// `config_of(slot_in)` already names the configuration whose leaders the page would switch to.
+    /// That is R5, and it is the whole safety argument for running configurations with different
+    /// acceptors: no proposal for a slot a new configuration owns ever reaches the old one.
+    ///
+    /// Note where `slot_in` advances: **outside** the `∄c'` arm, so a slot already decided — or
+    /// already proposed for, by a no-op flushing a window — is stepped over without spending a
+    /// request.
+    fn transfer(
+        &mut self,
+        now: Time,
+        cx: &mut ProtoCx<'_, Self>,
+    ) -> Vec<(Epoch, Slot, Command<V>)> {
         let mut out = Vec::new();
+        // Every slot below `slot_out` is decided and applied, so the page's loop would only step
+        // over them; starting at `slot_out` is the same walk, and it never asks the schedule about a
+        // configuration it has already forgotten.
+        self.slot_in = self.slot_in.max(self.slot_out);
         while !self.stopped && !self.requests.is_empty() {
             if self.slot_in >= self.slot_out + self.window {
                 // R5 refusing to go further. Nothing at all reaches the trace from this: a replica
@@ -739,11 +965,19 @@ where
                 cx.note(crate::Note::WindowFull { slot_in: self.slot_in, slot_out: self.slot_out });
                 break;
             }
-            if !self.decisions.contains_key(&self.slot_in) {
+            // `leaders := op.leaders`, as the configuration owning this slot. A replica that does not
+            // know it, or is not one of its members, has no leader of its own to hand a proposal to.
+            let Some(epoch) = self.config_of(self.slot_in).map(|c| c.epoch) else { break };
+            if !self.synods.contains_key(&epoch) {
+                break;
+            }
+            if !self.decisions.contains_key(&self.slot_in)
+                && !self.proposals.contains_key(&self.slot_in)
+            {
                 let command = self.requests.pop_front().expect("the loop guard");
                 self.proposals.insert(self.slot_in, command.clone());
                 self.proposed_at.insert(self.slot_in, now);
-                out.push((self.slot_in, command));
+                out.push((epoch, self.slot_in, command));
             }
             self.slot_in += 1;
         }
@@ -765,28 +999,162 @@ where
     /// ```
     ///
     /// The already-decided arm is what makes a position not a slot: the slot passes, the machine is
-    /// not touched. `isreconfig` is absent with reconfiguration.
+    /// not touched. A reconfiguration and a no-op pass the same way, taking a slot and no position;
+    /// the reconfiguration's effect is on the schedule, which `propose()`'s `isreconfig` arm reads.
     fn perform(&mut self, command: Command<V>, cx: &mut ProtoCx<'_, Self>) {
         if self.performed.contains(&command) {
             self.slot_out += 1;
+            self.announce(cx);
             return;
         }
-        let position = Position(self.positions);
-        // §4.3: the entry is durable before the indication that reveals it. In the handler's own
-        // text, and one appended record — a rewrite of the state per entry would be the `O(n²)` the
-        // store's own documentation warns of.
-        cx.storage().append(Entry::Applied { slot: self.slot_out, command: command.clone() });
-        let out = self.machine.apply(command.from, &command.value);
-        self.positions += 1;
+        let slot = self.slot_out;
+        // §4.3: the entry is durable before anything reveals it — an `Ordered`, a configuration
+        // taking effect. In the handler's own text, and one appended record.
+        cx.storage().append(Entry::Applied { slot, command: command.clone() });
         self.performed.insert(command.clone());
-        // The page updates `state` and `slot_out` atomically and only then answers. Here the
-        // indication is what reveals the entry, so the machine and `slot_out` both move first.
-        self.slot_out += 1;
         self.since_snapshot += 1;
-        let Command { from, value, .. } = command;
-        cx.indicate(Ind::Ordered { position, from, value, out });
+        let Command { from, op, .. } = command;
+        match op {
+            Op::App(value) => {
+                let position = Position(self.positions);
+                let out = self.machine.apply(from, &value);
+                self.positions += 1;
+                // The page updates `state` and `slot_out` atomically and only then answers. Here the
+                // indication is what reveals the entry, so the machine and `slot_out` both move first.
+                self.slot_out += 1;
+                cx.indicate(Ind::Ordered { position, from, value, out });
+            }
+            Op::Reconfigure(members) => {
+                self.slot_out += 1;
+                self.reconfigure(slot, members, cx);
+            }
+            Op::Noop => self.slot_out += 1,
+        }
+        self.announce(cx);
         if M::SNAPSHOTS && self.since_snapshot >= self.snapshot_every {
             self.take_snapshot(cx);
+        }
+    }
+
+    /// `isreconfig(op)`, decided at `slot`: the new configuration owns every slot from
+    /// `slot + WINDOW` on. A member starts its instance now, so that it is running — electing a
+    /// leader, answering its peers — by the time its first slot comes.
+    fn reconfigure(&mut self, slot: Slot, members: BTreeSet<NodeId>, cx: &mut ProtoCx<'_, Self>) {
+        let epoch = self.schedule.last().map_or(0, |(c, _)| c.epoch + 1);
+        let from = if cfg!(feature = "replica-reconfigure-at-once") {
+            // The safety guard's mutation: no window, so the old configuration may already hold
+            // proposals for slots the new one now owns.
+            slot + 1
+        } else {
+            slot + self.window
+        };
+        let config = Config { epoch, members };
+        self.schedule.push((config.clone(), from));
+        if config.members.contains(&self.me) && !self.synods.contains_key(&epoch) {
+            self.start_instance(&config, false, cx);
+        }
+        self.flush(cx);
+    }
+
+    /// Fill the window. The replica colocated with the active leader of the configuration that owns
+    /// `slot_out`, while a later configuration is waiting for its first slot, proposes a no-op for
+    /// every slot before that one holding neither a proposal nor a decision here, so the new
+    /// configuration takes effect in a run with nothing else to say. At most `WINDOW − 1` slots.
+    ///
+    /// Called when a reconfiguration is applied and again on every sweep, because the leader that
+    /// applied it may crash inside the window: whoever leads the old configuration next fills what
+    /// is left. Its no-ops may meet commands proposed elsewhere for the same slots; consensus picks
+    /// one, and a displaced command goes back to its replica's queue as any displaced command does.
+    fn flush(&mut self, cx: &mut ProtoCx<'_, Self>) {
+        let Some(epoch) = self.config_of(self.slot_out).map(|c| c.epoch) else { return };
+        let Some(until) = self.end_of(epoch) else { return };
+        if !self.synods.get(&epoch).is_some_and(|s| s.is_active()) {
+            return;
+        }
+        let now = cx.now();
+        for t in self.slot_out..until {
+            if self.proposals.contains_key(&t) || self.decisions.contains_key(&t) {
+                continue;
+            }
+            let noop = self.mint(Op::Noop);
+            self.proposals.insert(t, noop.clone());
+            self.proposed_at.insert(t, now);
+            self.outbox.push((epoch, synod::Cmd::Propose { slot: t, command: noop }));
+        }
+    }
+
+    /// Raise `Configured` when the next slot to apply is a new configuration's first, and retire
+    /// what that leaves behind.
+    fn announce(&mut self, cx: &mut ProtoCx<'_, Self>) {
+        let Some(current) = self.config_of(self.slot_out).cloned() else { return };
+        if self.announced.is_none_or(|a| a < current.epoch) {
+            // The configuration a run begins with is not news; every later one is, and so is the
+            // first a joiner learns of.
+            let genesis = self.announced.is_none() && current.epoch == 0;
+            self.announced = Some(current.epoch);
+            if !genesis {
+                cx.indicate(Ind::Configured { epoch: current.epoch, members: current.members });
+            }
+        }
+    }
+
+    /// Retire every old configuration this replica has applied past whose last slot a watermark has
+    /// passed too — its own instance's, or a later configuration's — so that `f + 1` replicas hold
+    /// every decision it made. Then, if this process is a member of nothing it still serves, it has
+    /// left.
+    ///
+    /// A later configuration's watermark counts because an old instance's may never move again: a
+    /// process recovering into an old configuration that everybody else has retired hears no report
+    /// in it, and would otherwise hold it for ever.
+    fn retire(&mut self, cx: &mut ProtoCx<'_, Self>) {
+        while let Some((&epoch, collected)) =
+            self.synods.iter().next().map(|(e, _)| {
+                (e, self.synods.values().map(|s| s.collected_below()).max().unwrap_or(0))
+            })
+        {
+            let Some(end) = self.end_of(epoch) else { break };
+            if self.slot_out < end || collected < end {
+                break;
+            }
+            self.synods.remove(&epoch);
+            self.retired_below = epoch + 1;
+            // One compaction: the record without this configuration's part, its accepts retired.
+            // Losing it brings back an instance whose slots are all decided, to be retired again.
+            let mut record = cx.storage().get().cloned().unwrap_or_default();
+            record.synod.remove(&epoch);
+            record.retired_below = self.retired_below;
+            cx.storage().compact(
+                record,
+                &|e: &Entry<V>| !matches!(e, Entry::Synod { epoch: gone, .. } if *gone == epoch),
+            );
+        }
+        self.prune_schedule();
+        let current = self.config_of(self.slot_out).cloned();
+        if let Some(current) = current
+            && !self.stopped
+            && self.synods.is_empty()
+            && !current.members.contains(&self.me)
+        {
+            self.stopped = true;
+            self.requests.clear();
+            self.proposals.clear();
+            self.proposed_at.clear();
+            cx.indicate(Ind::Left { epoch: current.epoch });
+        }
+    }
+
+    /// Forget configurations nothing needs: one whose slots are all applied here and that no instance
+    /// this process runs belongs to. The schedule is then bounded by the configurations in use, not
+    /// by how many reconfigurations the run has made.
+    fn prune_schedule(&mut self) {
+        let oldest_held = self.synods.keys().next().copied().unwrap_or(Epoch::MAX);
+        while self.schedule.len() > 1 {
+            let (first, next_from) = (self.schedule[0].0.epoch, self.schedule[1].1);
+            if next_from <= self.slot_out && first < oldest_held {
+                self.schedule.remove(0);
+            } else {
+                break;
+            }
         }
     }
 
@@ -803,11 +1171,12 @@ where
             positions: self.positions,
             state: self.machine.snapshot(),
             dedup: self.dedup(),
+            schedule: self.schedule.clone(),
         }
     }
 
     /// Take a snapshot, as a **compaction**: the record gains it, and every applied entry it covers
-    /// is retired. The rest of the record — the core's part included — is carried across *as last
+    /// is retired. The rest of the record — the cores' parts included — is carried across *as last
     /// written*, so that losing the compaction loses the snapshot and nothing else, and leaves the
     /// previous snapshot and the entries after it: a state this replica held.
     fn take_snapshot(&mut self, cx: &mut ProtoCx<'_, Self>) {
@@ -817,7 +1186,7 @@ where
             Durable { snapshot: Some(snapshot), ..cx.storage().get().cloned().unwrap_or_default() };
         cx.storage().compact(record, &|e: &Entry<V>| match e {
             Entry::Applied { slot, .. } => *slot >= covers,
-            Entry::Synod(_) => true,
+            Entry::Synod { .. } => true,
         });
         self.since_snapshot = 0;
     }
@@ -830,15 +1199,14 @@ where
     /// able to rely on it after a restart. So the snapshot is written before anything reveals it; the
     /// applied entries it makes redundant are then retired by a compaction, whose loss recovery
     /// tolerates by skipping entries below the snapshot.
-    fn install(&mut self, from: NodeId, snapshot: Cargo<V, M>, cx: &mut ProtoCx<'_, Self>) {
+    fn install(&mut self, snapshot: Cargo<V, M>, cx: &mut ProtoCx<'_, Self>) {
         if self.stopped {
             return;
         }
-        if snapshot.slot <= self.slot_out {
+        if snapshot.slot <= self.slot_out && !self.schedule.is_empty() {
             cx.note(crate::Note::SnapshotIgnored { slot: snapshot.slot });
             return;
         }
-        let _ = from;
         let covers = snapshot.slot;
         let record = Durable {
             snapshot: Some(snapshot.clone()),
@@ -847,7 +1215,7 @@ where
         cx.storage().set(record.clone());
 
         let reported = self.positions;
-        let Snapshot { slot, positions, state, dedup } = snapshot;
+        let Snapshot { slot, positions, state, dedup, schedule } = snapshot;
         let installed = self.machine.install(state, reported);
         self.positions = positions;
         self.slot_out = slot;
@@ -859,6 +1227,7 @@ where
             self.performed.insert(command.clone());
             self.decisions.insert(s, command);
         }
+        self.adopt_schedule(schedule, cx);
         // Proposals below the snapshot have their slots decided, and this replica will never hear
         // which way. One whose command the snapshot applied is done; any other was displaced, and
         // goes back — Figure 1's `requests := requests ∪ {c''}` — or it would be lost in silence.
@@ -866,14 +1235,14 @@ where
         for s in below {
             let command = self.proposals.remove(&s).expect("listed");
             self.proposed_at.remove(&s);
-            if !self.performed.contains(&command) {
+            if !self.performed.contains(&command) && command.op != Op::Noop {
                 cx.note(crate::Note::ProposalDisplaced { slot: s });
                 self.requests.push_back(command);
             }
         }
         cx.storage().compact(record, &|e: &Entry<V>| match e {
             Entry::Applied { slot, .. } => *slot >= covers,
-            Entry::Synod(_) => true,
+            Entry::Synod { .. } => true,
         });
 
         match installed {
@@ -887,16 +1256,42 @@ where
                 cx.indicate(Ind::Installed { through: Position(positions), install });
             }
         }
+        self.announce(cx);
         // Whatever was decided above the snapshot and is already held drains now.
         self.drain(cx);
+    }
+
+    /// Take a peer's schedule where it knows more, and start an instance for every configuration in
+    /// it this process is a member of and does not yet run.
+    fn adopt_schedule(&mut self, schedule: Vec<(Config, Slot)>, cx: &mut ProtoCx<'_, Self>) {
+        let known = self.schedule.last().map(|(c, _)| c.epoch);
+        if schedule.last().map(|(c, _)| c.epoch) > known || self.schedule.is_empty() {
+            self.schedule = schedule;
+        }
+        self.joining = None;
+        let current = self.config_of(self.slot_out).map_or(0, |c| c.epoch);
+        let wanted: Vec<Config> = self
+            .schedule
+            .iter()
+            .map(|(c, _)| c.clone())
+            .filter(|c| c.epoch >= current && c.members.contains(&self.me))
+            .collect();
+        for config in wanted {
+            if !self.synods.contains_key(&config.epoch) {
+                self.start_instance(&config, false, cx);
+            }
+        }
     }
 
     /// The drain loop of `case ⟨decision, s, c⟩`: apply every decided slot from `slot_out` on.
     fn drain(&mut self, cx: &mut ProtoCx<'_, Self>) {
         while let Some(decided) = self.decisions.get(&self.slot_out).cloned() {
+            if self.stopped {
+                break;
+            }
             if let Some(mine) = self.proposals.remove(&self.slot_out) {
                 self.proposed_at.remove(&self.slot_out);
-                if mine != decided {
+                if mine != decided && mine.op != Op::Noop {
                     // Somebody else's command took the slot. Ours goes back and is proposed again
                     // at a later one — nothing at all reaches the trace from this decision, and a
                     // replica that dropped it instead would lose an append silently.
@@ -907,6 +1302,7 @@ where
             self.perform(decided, cx);
         }
         self.forget_below();
+        self.retire(cx);
     }
 
     /// `case ⟨decision, s, c⟩`, in full.
@@ -941,12 +1337,12 @@ where
     }
 
     /// Liu et al.'s fourth violation, swept: anything outstanding past the threshold is proposed
-    /// again **for the same slot**.
+    /// again **for the same slot**, to the instance of the configuration that owns it.
     ///
     /// Undecided slots only. A slot whose decision has arrived is not stalled even if `slot_out`
     /// has not reached it, because the drain loop will pass over it as soon as the slots below
     /// decide.
-    fn resweep(&mut self, cx: &mut ProtoCx<'_, Self>) -> Vec<(Slot, Command<V>)> {
+    fn resweep(&mut self, cx: &mut ProtoCx<'_, Self>) -> Vec<(Epoch, SynodCmd<V, M>)> {
         let now = cx.now();
         let due: Vec<Slot> = self
             .proposed_at
@@ -959,11 +1355,12 @@ where
         let mut out = Vec::new();
         for slot in due {
             let Some(command) = self.proposals.get(&slot).cloned() else { continue };
+            let Some(epoch) = self.config_of(slot).map(|c| c.epoch) else { continue };
             self.proposed_at.insert(slot, now);
             // The child's `Propose` is a call when this process leads, so a re-proposal can reach
             // the trace as nothing whatever. This is what says it happened.
             cx.note(crate::Note::SlotReproposed { slot });
-            out.push((slot, command));
+            out.push((epoch, synod::Cmd::Propose { slot, command }));
         }
         out
     }
@@ -972,8 +1369,9 @@ where
         self.tick = Some(cx.set_timer(self.sweep_every));
     }
 
-    /// §4.2's periodic update: tell the consensus beneath how far this replica has applied, so that
-    /// leaders and acceptors can discard what enough replicas already hold.
+    /// §4.2's periodic update: tell every instance this process runs how far it has applied, so
+    /// that each configuration's leaders and acceptors can discard what enough replicas already
+    /// hold — and so that an old configuration can be retired.
     ///
     /// **Periodic, and not a consequence of doing work.** A replica applying nothing is exactly the
     /// one whose position the others most need — a run in which one replica is idle is a run in
@@ -988,7 +1386,9 @@ where
         }
         self.last_report = now;
         let slot_out = self.slot_out;
-        self.through_synod(cx, |s, ccx| s.on_cmd(synod::Cmd::Applied { slot_out }, ccx));
+        let every: Vec<(Epoch, SynodCmd<V, M>)> =
+            self.synods.keys().map(|e| (*e, synod::Cmd::Applied { slot_out })).collect();
+        self.pump(Vec::new(), cx, every);
     }
 
     /// §4.2's retention window on the duplicate filter, which is the *other* half of that section
@@ -1020,7 +1420,7 @@ where
 
     /// Answer a peer that has fallen behind: the decisions still held from `from_slot` on, or — if
     /// it asks from below everything held — a snapshot of the current state and the decisions above
-    /// it.
+    /// it. Through the instance the request came by, whose members the asker shares.
     ///
     /// Bounded by the retention window rather than by the proposal window: a capped answer leaves
     /// the asker behind with nothing to ask again *with*, because it asks only when a proposal of
@@ -1028,16 +1428,21 @@ where
     /// `WINDOW`-sized answer left the asker one entry short for ever.
     fn answer_catch_up(
         &mut self,
+        epoch: Epoch,
         peer: NodeId,
         from_slot: Slot,
-        extra: &mut Vec<synod::Cmd<Command<V>, Cargo<V, M>>>,
+        extra: &mut Vec<(Epoch, SynodCmd<V, M>)>,
     ) {
+        if self.schedule.is_empty() {
+            // A joiner not yet caught up has nothing to teach.
+            return;
+        }
         let held_from = self.decisions.keys().next().copied().unwrap_or(self.slot_out);
         let mut teach_from = from_slot;
         if from_slot < held_from && from_slot < self.slot_out {
             // Nobody holds those decisions any more — this is where the stranded replica used to stay
             // stranded. §4.2's other half: the application state, from one replica to another.
-            extra.push(synod::Cmd::Ship { to: peer, cargo: self.current_snapshot() });
+            extra.push((epoch, synod::Cmd::Ship { to: peer, cargo: self.current_snapshot() }));
             teach_from = self.slot_out;
         }
         let teach: Vec<(Slot, Command<V>)> = self
@@ -1046,60 +1451,187 @@ where
             .map(|(slot, command)| (*slot, command.clone()))
             .collect();
         for (slot, command) in teach {
-            extra.push(synod::Cmd::Teach { to: peer, slot, command });
+            extra.push((epoch, synod::Cmd::Teach { to: peer, slot, command }));
         }
     }
 
-    /// Run `f` against the child, then handle everything that falls out of it — including the
-    /// proposals this replica makes in response, which go back into the same child.
+    /// Answer a laggard still speaking configuration `epoch`, which this process has retired or was
+    /// never a member of and has applied past.
+    ///
+    /// Retiring needs `f + 1` of the old configuration's members to have applied its last slot, so up
+    /// to `f` may not have — and a member that missed the reconfiguration itself does not know the
+    /// new configuration exists, so it can speak only the old one, which everybody else has stopped
+    /// running. Dropping its messages would strand it for ever. So a request in a retired
+    /// configuration — a re-proposal or a catch-up — is answered as a catch-up is: with the decisions
+    /// still held from the slot it names, or with a snapshot, which carries the schedule. Heartbeats
+    /// and reports are not requests and are dropped. The answer goes through a link of this layer's
+    /// own, tagged with the retired epoch, because the laggard's instance for that epoch is the only
+    /// thing it can hear.
+    fn answer_retired(
+        &mut self,
+        epoch: Epoch,
+        from: NodeId,
+        msg: <Synod<V, M, L> as Protocol>::Msg,
+        cx: &mut ProtoCx<'_, Self>,
+    ) {
+        let synod::Wire::Synod(inner) = msg else { return };
+        let inds = self.tomb.run(
+            cx,
+            move |m| Tagged { epoch, msg: synod::Wire::Synod(m) },
+            |l, ccx| l.on_msg(from, inner, ccx),
+        );
+        let mut asked = None;
+        for ind in inds {
+            if let LinkInd::Deliver {
+                msg: SynodMsg::Propose { slot, .. } | SynodMsg::CatchUp { from_slot: slot },
+                ..
+            } = L::classify(ind)
+            {
+                asked = Some(asked.map_or(slot, |a: Slot| a.min(slot)));
+            }
+        }
+        let Some(from_slot) = asked else { return };
+        cx.note(crate::Note::UnknownEpoch { from, epoch });
+        if self.schedule.is_empty() {
+            return;
+        }
+        let held_from = self.decisions.keys().next().copied().unwrap_or(self.slot_out);
+        let mut answers: Vec<Carried<V, M>> = Vec::new();
+        let mut teach_from = from_slot;
+        if from_slot < held_from && from_slot < self.slot_out {
+            answers.push(SynodMsg::Cargo(self.current_snapshot()));
+            teach_from = self.slot_out;
+        }
+        for (slot, command) in self.decisions.range(teach_from..) {
+            answers.push(SynodMsg::Decision { slot: *slot, command: command.clone() });
+        }
+        for answer in answers {
+            let inds = self.tomb.run(
+                cx,
+                move |m| Tagged { epoch, msg: synod::Wire::Synod(m) },
+                |l, ccx| l.on_cmd(L::send(from, answer), ccx),
+            );
+            self.tomb.reclaim(inds);
+        }
+    }
+
+    /// The newest instance this process runs: where a catch-up is asked, since its members are
+    /// the likeliest to be ahead.
+    fn newest(&self) -> Option<Epoch> {
+        self.synods.keys().next_back().copied()
+    }
+
+    /// Start an instance for `config`: exactly one of `on_init` and `on_recovery` before its first
+    /// event, as every protocol constructed at run time is owed. Recovery is for an instance whose
+    /// record survived; a new one, or one whose record never landed, starts afresh.
+    fn start_instance(&mut self, config: &Config, recovering: bool, cx: &mut ProtoCx<'_, Self>) {
+        let instance = self.instance(config);
+        self.synods.insert(config.epoch, Child::new(instance));
+        let has_record = cx.storage().get().is_some_and(|d| d.synod.contains_key(&config.epoch));
+        let epoch = config.epoch;
+        let inds = if recovering && has_record {
+            self.run_instance(epoch, cx, |s, ccx| s.on_recovery(ccx))
+        } else {
+            self.run_instance(epoch, cx, |s, ccx| s.on_init(ccx))
+        };
+        let pending = inds.into_iter().map(|i| (epoch, i)).collect();
+        self.pump(pending, cx, Vec::new());
+    }
+
+    /// Run `f` against instance `epoch` and hand back its indications, unhandled.
+    fn run_instance(
+        &mut self,
+        epoch: Epoch,
+        cx: &mut ProtoCx<'_, Self>,
+        f: impl FnOnce(&mut Synod<V, M, L>, &mut ProtoCx<'_, Synod<V, M, L>>),
+    ) -> Vec<SynodInd<V, M>> {
+        let Some(child) = self.synods.get_mut(&epoch) else { return Vec::new() };
+        child.run_keyed_appending(
+            cx,
+            move |msg| Tagged { epoch, msg },
+            synod_slot(),
+            synod_entries(),
+            epoch,
+            f,
+        )
+    }
+
+    /// Run `f` against instance `epoch`, then handle everything that falls out of it.
+    fn through_synod(
+        &mut self,
+        epoch: Epoch,
+        cx: &mut ProtoCx<'_, Self>,
+        f: impl FnOnce(&mut Synod<V, M, L>, &mut ProtoCx<'_, Synod<V, M, L>>),
+    ) {
+        let inds = self.run_instance(epoch, cx, f);
+        let pending = inds.into_iter().map(|i| (epoch, i)).collect();
+        self.pump(pending, cx, Vec::new());
+    }
+
+    /// Run `f` against every instance, then handle everything that falls out of them.
+    fn through_every_synod(
+        &mut self,
+        cx: &mut ProtoCx<'_, Self>,
+        f: impl Fn(&mut Synod<V, M, L>, &mut ProtoCx<'_, Synod<V, M, L>>),
+    ) {
+        let epochs: Vec<Epoch> = self.synods.keys().copied().collect();
+        let mut pending = Vec::new();
+        for epoch in epochs {
+            let inds = self.run_instance(epoch, cx, &f);
+            pending.extend(inds.into_iter().map(|i| (epoch, i)));
+        }
+        self.pump(pending, cx, Vec::new());
+    }
+
+    /// Handle everything the instances raised, then give each instance what this replica made in
+    /// response — including the proposals of `propose()`, which go to the instance of each slot's
+    /// configuration — and repeat until nothing more falls out.
     ///
     /// Figure 1 calls `propose()` at the bottom of its `for ever` loop, after every message, and
-    /// that is what the tail of this loop is. It iterates rather than recursing because handling a
-    /// decision can produce a proposal and a proposal could in principle produce an indication;
-    /// today it cannot — a decision needs a round trip — and this survives the day it can.
+    /// that is what the tail of this loop is.
     fn pump(
         &mut self,
-        mut pending: Vec<synod::Ind<Command<V>, Cargo<V, M>>>,
+        mut pending: Vec<(Epoch, SynodInd<V, M>)>,
         cx: &mut ProtoCx<'_, Self>,
-        mut extra: Vec<synod::Cmd<Command<V>, Cargo<V, M>>>,
+        mut extra: Vec<(Epoch, SynodCmd<V, M>)>,
     ) {
         loop {
-            for ind in pending.drain(..) {
+            for (epoch, ind) in pending.drain(..) {
                 match ind {
                     synod::Ind::Decision { slot, command } => self.decided(slot, command, cx),
                     // §4.2: the slot is decided and the consensus beneath has collected it, so it
                     // cannot answer. "Replicas can learn decisions … from one another" — ask one.
                     synod::Ind::Collected { slot } => {
                         cx.note(crate::Note::CaughtUpFrom { slot });
-                        extra.push(synod::Cmd::CatchUp { from_slot: slot });
+                        extra.push((epoch, synod::Cmd::CatchUp { from_slot: slot }));
                     }
                     // The other side of it. What this replica still holds is what the asker needs,
                     // and it is the only place left that holds it.
                     synod::Ind::CatchUpWanted { peer, from_slot } => {
-                        self.answer_catch_up(peer, from_slot, &mut extra);
+                        self.answer_catch_up(epoch, peer, from_slot, &mut extra);
                     }
                     // A peer's application state, carried unread by the core beneath.
-                    synod::Ind::Cargo { from, cargo } => self.install(from, cargo, cx),
-                    // The child bridges no session ending and neither does this layer: its
+                    synod::Ind::Cargo { cargo, .. } => self.install(cargo, cx),
+                    // The children bridge no session ending and neither does this layer: its
                     // redundancy is the other processes, which a session ending does not restore.
-                    synod::Ind::SessionEnded { peer, epoch } => {
-                        cx.indicate(Ind::SessionEnded { peer, epoch });
+                    synod::Ind::SessionEnded { peer, epoch: session } => {
+                        cx.indicate(Ind::SessionEnded { peer, epoch: session });
                     }
-                    synod::Ind::SessionEstablished { peer, epoch } => {
-                        cx.indicate(Ind::SessionEstablished { peer, epoch });
+                    synod::Ind::SessionEstablished { peer, epoch: session } => {
+                        cx.indicate(Ind::SessionEstablished { peer, epoch: session });
                     }
-                    // §4.3: every member answered, none contradicted. Now ask for what was decided
-                    // while this process was down — its own record says how far it got, and a
-                    // peer is the one place the rest still is.
+                    // §4.3: every member of this instance answered, none contradicted. Now ask for
+                    // what was decided while this process was down.
                     synod::Ind::Recovered => {
                         self.catching_up = true;
-                        extra.push(synod::Cmd::CatchUp { from_slot: self.slot_out });
+                        extra.push((epoch, synod::Cmd::CatchUp { from_slot: self.slot_out }));
                     }
                     // Nobody has reported being ahead of where this replica asked from. With no
                     // reports at all that says nothing and the next sweep asks again; with any, it
                     // says the catch-up is done.
                     synod::Ind::NobodyAhead { from_slot } => {
-                        if from_slot >= self.slot_out && self.synod.reports_held() > 1 {
+                        let reports = self.synods.get(&epoch).map_or(0, |s| s.reports_held());
+                        if from_slot >= self.slot_out && reports > 1 && !self.schedule.is_empty() {
                             self.catching_up = false;
                         }
                     }
@@ -1119,45 +1651,24 @@ where
             }
             // `propose();`
             let now = cx.now();
-            let mut outgoing: Vec<synod::Cmd<Command<V>, Cargo<V, M>>> = self
+            let mut outgoing: Vec<(Epoch, SynodCmd<V, M>)> = self
                 .transfer(now, cx)
                 .into_iter()
-                .map(|(slot, command)| synod::Cmd::Propose { slot, command })
+                .map(|(epoch, slot, command)| (epoch, synod::Cmd::Propose { slot, command }))
                 .collect();
+            outgoing.append(&mut self.outbox);
             outgoing.append(&mut extra);
             if outgoing.is_empty() {
                 break;
             }
-            for cmd in outgoing {
-                let mut inds = self.synod.run_appending(
-                    cx,
-                    |m| m,
-                    synod_slot(),
-                    synod_entries(),
-                    |s, ccx| s.on_cmd(cmd, ccx),
-                );
-                pending.append(&mut inds);
-                self.synod.reclaim(inds);
+            for (epoch, cmd) in outgoing {
+                let inds = self.run_instance(epoch, cx, |s, ccx| s.on_cmd(cmd, ccx));
+                pending.extend(inds.into_iter().map(|i| (epoch, i)));
             }
-            if pending.is_empty() {
+            if pending.is_empty() && self.outbox.is_empty() {
                 break;
             }
         }
-        self.synod.reclaim(pending);
-    }
-
-    /// The composition, in the transforming form: a slot decision becomes a command applied, so the
-    /// child's indications come back for this layer to handle rather than passing through.
-    fn through_synod(
-        &mut self,
-        cx: &mut ProtoCx<'_, Self>,
-        f: impl FnOnce(&mut Synod<V, M, L>, &mut ProtoCx<'_, Synod<V, M, L>>),
-    ) {
-        // The wrap is the identity: this layer adds no header, so its wire is the child's. The
-        // core's record is a slot of this one and its accepts go into this sequence: one record,
-        // one sequence, one store beneath both.
-        let inds = self.synod.run_appending(cx, |m| m, synod_slot(), synod_entries(), f);
-        self.pump(inds, cx, Vec::new());
     }
 }
 
@@ -1166,34 +1677,26 @@ where
     V: Clone + Ord + Debug + Serialize + DeserializeOwned,
     M: StateMachine<V>,
     L: VolatileLink<Carried<V, M>>,
+    L::Scope: Clone,
 {
     type Cmd = Cmd<V, M::ReadFrom>;
     type Ind = IndOf<V, M>;
-    /// The child's. This layer adds no per-hop state, so it adds no wire field.
-    type Msg = <Synod<V, M, L> as Protocol>::Msg;
-    /// Whatever the link beneath the child is conditional on. This layer bridges none of it.
+    /// One configuration's instance's traffic, tagged with its epoch.
+    type Msg = Tagged<<Synod<V, M, L> as Protocol>::Msg>;
+    /// Whatever the link beneath each instance is conditional on. This layer bridges none of it.
     type Scope = <Synod<V, M, L> as Protocol>::Scope;
     type Note = crate::Note;
-    /// The incarnation, the core's record as a named part, and the latest snapshot — §4.3.
+    /// The incarnation, each configuration's core's record as a keyed part, the latest snapshot,
+    /// and how far old configurations are retired — §4.3.
     type Meta = Durable<V, M::Snapshot>;
-    /// The applied entries since the latest snapshot, with the core's accepts in the same order.
+    /// The applied entries since the latest snapshot, with every core's accepts in the same order.
     type Entry = Entry<V>;
 
     fn on_cmd(&mut self, cmd: Self::Cmd, cx: &mut ProtoCx<'_, Self>) {
         match cmd {
             // `case ⟨request, c⟩ : requests := requests ∪ {c};` then `propose()`.
-            Cmd::Append(value) => {
-                if self.stopped {
-                    // Nothing at all reaches the trace from a dropped append, so it is narrated.
-                    cx.note(crate::Note::AnswerWithheld { from: self.me });
-                    return;
-                }
-                let cid = RequestId { incarnation: self.incarnation, seq: self.seq };
-                let command = Command { from: self.me, cid, value };
-                self.seq += 1;
-                self.requests.push_back(command);
-                self.pump(Vec::new(), cx, Vec::new());
-            }
+            Cmd::Append(value) => self.submit(Op::App(value), cx),
+            Cmd::Reconfigure(members) => self.submit(Op::Reconfigure(members), cx),
             // The departure the log port records. Served from this process's own machine, so it
             // may lag an append that has completed elsewhere; constructible only for a log.
             Cmd::Read { from } => {
@@ -1204,55 +1707,84 @@ where
     }
 
     fn on_msg(&mut self, from: NodeId, msg: Self::Msg, cx: &mut ProtoCx<'_, Self>) {
-        self.through_synod(cx, |s, ccx| s.on_msg(from, msg, ccx));
+        let Tagged { epoch, msg } = msg;
+        let current = self.config_of(self.slot_out).map(|c| c.epoch);
+        if !self.synods.contains_key(&epoch) && current.is_some_and(|c| epoch < c) {
+            self.answer_retired(epoch, from, msg, cx);
+            return;
+        }
+        if !self.synods.contains_key(&epoch) {
+            // An instance this process does not run: one it has retired, one it is not a member of,
+            // or one it has not heard of yet. Its sender retries whatever matters.
+            cx.note(crate::Note::UnknownEpoch { from, epoch });
+            return;
+        }
+        self.through_synod(epoch, cx, |s, ccx| s.on_msg(from, msg, ccx));
+        // A peer's report can be what lets an old configuration's watermark pass its last slot.
+        self.retire(cx);
     }
 
-    /// An expiry is offered to every layer, so the child is given it and this layer acts only on
-    /// the handle it registered itself.
+    /// An expiry is offered to every layer, so every instance is given it and this layer acts only
+    /// on the handle it registered itself.
     fn on_timer(&mut self, id: TimerId, cx: &mut ProtoCx<'_, Self>) {
-        self.through_synod(cx, |s, ccx| s.on_timer(id, ccx));
+        self.through_every_synod(cx, |s, ccx| s.on_timer(id, ccx));
         if self.tick != Some(id) {
             return;
         }
         self.arm(cx);
         self.maybe_report(cx);
-        let mut due: Vec<synod::Cmd<Command<V>, Cargo<V, M>>> = self
-            .resweep(cx)
-            .into_iter()
-            .map(|(slot, command)| synod::Cmd::Propose { slot, command })
-            .collect();
+        self.flush(cx);
+        let mut due = self.resweep(cx);
+        // A decision held above a slot this replica has not heard decided: the decision for that
+        // slot was lost on its way here — a session ending took it. Inside one configuration the next
+        // leader's phase one would find it; when that configuration has since been retired
+        // everywhere else, nobody will, so ask.
+        let gap = !self.decisions.contains_key(&self.slot_out)
+            && self.decisions.range(self.slot_out..).next().is_some();
+        if gap {
+            self.catching_up = true;
+        }
         if self.catching_up {
             // Ask again each sweep until a peer has been asked and nobody is ahead: the first ask
             // after a recovery usually precedes any report, and the core can name no peer to ask.
-            due.push(synod::Cmd::CatchUp { from_slot: self.slot_out });
+            if let Some(epoch) = self.newest() {
+                due.push((epoch, synod::Cmd::CatchUp { from_slot: self.slot_out }));
+            }
         }
         self.pump(Vec::new(), cx, due);
+        self.retire(cx);
     }
 
-    /// `⟨ Init ⟩` — arm the sweep, and start the child, whose own `on_init` starts the leader
+    /// `⟨ Init ⟩` — arm the sweep, and start every instance, whose own `on_init` starts its leader
     /// detector. A protocol is owed exactly one of `on_init` and `on_recovery` before its first
     /// event, and the detector beneath is the one that has gone without twice.
     fn on_init(&mut self, cx: &mut ProtoCx<'_, Self>) {
         self.arm(cx);
-        self.through_synod(cx, |s, ccx| s.on_init(ccx));
+        self.through_every_synod(cx, |s, ccx| s.on_init(ccx));
+        self.announce(cx);
     }
 
     /// `⟨ Recovery ⟩` — §4.3. Read the record, write the new incarnation with the rest carried across
-    /// untouched, restore the machine from the snapshot and apply the entries recorded after it, and
-    /// hand the core its own recovery. The catch-up waits for the core's
-    /// [`synod::Ind::Recovered`]: a process about to be told its storage lied should not be teaching
-    /// or learning under that identity.
+    /// untouched, restore the machine and the schedule from the snapshot and apply the entries
+    /// recorded after it, and start every configuration's instance this process still needs. The
+    /// catch-up waits for each core's [`synod::Ind::Recovered`]: a process about to be told its
+    /// storage lied should not be teaching or learning under that identity.
     fn on_recovery(&mut self, cx: &mut ProtoCx<'_, Self>) {
         let held = cx.storage().get().cloned().unwrap_or_default();
         self.incarnation = held.incarnation + 1;
         // One write, this layer's own part changed and everything else preserved — the mirror of
         // what the slot does for the child's write.
         cx.storage().set(Durable { incarnation: self.incarnation, ..held.clone() });
+        self.retired_below = held.retired_below;
+
+        // The constructor's instances are rebuilt below from what was written.
+        self.synods.clear();
 
         if let Some(snapshot) = held.snapshot {
             self.machine = M::restore(snapshot.state);
             self.positions = snapshot.positions;
             self.slot_out = snapshot.slot;
+            self.schedule = snapshot.schedule;
             for (slot, command) in snapshot.dedup {
                 self.performed.insert(command.clone());
                 self.decisions.insert(slot, command);
@@ -1268,15 +1800,29 @@ where
             .into_iter()
             .filter_map(|e| match e {
                 Entry::Applied { slot, command } => Some((*slot, command.clone())),
-                Entry::Synod(_) => None,
+                Entry::Synod { .. } => None,
             })
             .collect();
         for (slot, command) in applied {
             if slot < self.slot_out {
                 continue;
             }
-            let _ = self.machine.apply(command.from, &command.value);
-            self.positions += 1;
+            match &command.op {
+                Op::App(value) => {
+                    let _ = self.machine.apply(command.from, value);
+                    self.positions += 1;
+                }
+                Op::Reconfigure(members) => {
+                    let epoch = self.schedule.last().map_or(0, |(c, _)| c.epoch + 1);
+                    let from = if cfg!(feature = "replica-reconfigure-at-once") {
+                        slot + 1
+                    } else {
+                        slot + self.window
+                    };
+                    self.schedule.push((Config { epoch, members: members.clone() }, from));
+                }
+                Op::Noop => {}
+            }
             self.since_snapshot += 1;
             self.performed.insert(command.clone());
             self.decisions.insert(slot, command);
@@ -1286,15 +1832,55 @@ where
         // The duplicate filter and `decisions` are bounded by the retention window, on recovery as
         // at any other time.
         self.forget_below();
+        self.announced = self.config_of(self.slot_out).map(|c| c.epoch);
 
         self.arm(cx);
-        self.through_synod(cx, |s, ccx| s.on_recovery(ccx));
+        // Every configuration this process is a member of and has not retired. A joiner that never
+        // caught up has only the configuration it was started with.
+        let mut needed: Vec<Config> = self
+            .schedule
+            .iter()
+            .map(|(c, _)| c.clone())
+            .filter(|c| c.epoch >= self.retired_below && c.members.contains(&self.me))
+            .collect();
+        if self.schedule.is_empty() {
+            // A joiner that never caught up has only the configuration it was started with, and
+            // still has everything to ask for.
+            if let Some(config) = self.joining.clone() {
+                needed.push(config);
+            }
+            self.catching_up = true;
+        }
+        for config in needed {
+            self.start_instance(&config, true, cx);
+        }
+        self.retire(cx);
     }
 
-    /// Hand the boundary to the child, which knows what it means. Leaving it to the trait's default
-    /// would take a scope event the driver raised and drop it.
+    /// Hand the boundary to every instance, each of which knows what it means. Leaving it to the
+    /// trait's default would take a scope event the driver raised and drop it.
     fn on_scope_event(&mut self, scope: Self::Scope, cx: &mut ProtoCx<'_, Self>) {
-        self.through_synod(cx, |s, ccx| s.on_scope_event(scope, ccx));
+        self.through_every_synod(cx, |s, ccx| s.on_scope_event(scope.clone(), ccx));
+    }
+}
+
+impl<V, M, L> MultiPaxosReplica<V, M, L>
+where
+    V: Clone + Ord + Debug + Serialize + DeserializeOwned,
+    M: StateMachine<V>,
+    L: VolatileLink<Carried<V, M>>,
+    L::Scope: Clone,
+{
+    /// `case ⟨request, c⟩`: mint the command, queue it, and `propose()`.
+    fn submit(&mut self, op: Op<V>, cx: &mut ProtoCx<'_, Self>) {
+        if self.stopped {
+            // Nothing at all reaches the trace from a dropped submission, so it is narrated.
+            cx.note(crate::Note::AnswerWithheld { from: self.me });
+            return;
+        }
+        let command = self.mint(op);
+        self.requests.push_back(command);
+        self.pump(Vec::new(), cx, Vec::new());
     }
 }
 
@@ -1356,6 +1942,7 @@ impl<V, L> TotalOrderLog<V> for MultiPaxosReplica<V, Log<V>, L>
 where
     V: Clone + Ord + Debug + Serialize + DeserializeOwned,
     L: VolatileLink<Carried<V>>,
+    L::Scope: Clone,
 {
     fn append(value: V) -> Cmd<V> {
         Cmd::Append(value)
@@ -1371,6 +1958,8 @@ where
             // A log replica replays the positions an install covered, so it reports none.
             Ind::Installed { install, .. } => match install {},
             Ind::Contents { from, entries } => LogInd::Contents { from, entries },
+            Ind::Configured { epoch, members } => LogInd::Configured { epoch, members },
+            Ind::Left { epoch } => LogInd::Left { epoch },
             Ind::SessionEnded { peer, epoch } => LogInd::Boundary(Boundary::Ended { peer, epoch }),
             Ind::SessionEstablished { peer, epoch } => {
                 LogInd::Boundary(Boundary::Established { peer, epoch })
@@ -1385,9 +1974,14 @@ where
     V: Clone + Ord + Debug + Serialize + DeserializeOwned,
     M: StateMachine<V>,
     L: VolatileLink<Carried<V, M>>,
+    L::Scope: Clone,
 {
     fn submit(value: V) -> Self::Cmd {
         Cmd::Append(value)
+    }
+
+    fn reconfigure(members: BTreeSet<NodeId>) -> Self::Cmd {
+        Cmd::Reconfigure(members)
     }
 
     fn classify(ind: Self::Ind) -> RsmInd<V, M::Out, M::Install> {
@@ -1396,10 +1990,11 @@ where
                 RsmInd::Applied { position, from, value, out }
             }
             Ind::Installed { through, install } => RsmInd::Installed { through, install },
-            // Only a log can be read, and a log's reads answer through the log port. Reported as
-            // nothing at all would be absorbing an indication, so it is a boundary of neither kind:
-            // the port has no read, and this arm cannot be reached through it.
+            // Only a log can be read, and a log's reads answer through the log port. This arm is
+            // reached only by a read built by hand and sent to a log replica through this port.
             Ind::Contents { .. } => unreachable!("a read is submitted only through the log port"),
+            Ind::Configured { epoch, members } => RsmInd::Configured { epoch, members },
+            Ind::Left { epoch } => RsmInd::Left { epoch },
             Ind::SessionEnded { peer, epoch } => RsmInd::Boundary(Boundary::Ended { peer, epoch }),
             Ind::SessionEstablished { peer, epoch } => {
                 RsmInd::Boundary(Boundary::Established { peer, epoch })

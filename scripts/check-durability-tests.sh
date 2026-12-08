@@ -31,9 +31,12 @@ cd "$(dirname "$0")/.."
 
 # Every test that must notice when a restart finds nothing written. One name per line.
 REGISTERED=$(cat <<'NAMES'
+a_member_that_crashes_after_a_reconfiguration_recovers_into_it
+a_member_that_crashes_inside_the_window_recovers_into_the_new_configuration
 a_process_that_decided_still_holds_that_decision_after_a_crash_and_recovery
 a_process_that_dies_inside_a_write_recovers_consistently
 a_process_that_log_delivers_crashes_and_recovers_does_not_deliver_twice
+a_reconfiguration_survives_a_restart
 a_recovered_leader_mints_above_every_ballot_it_used
 a_recovered_process_answers_a_read_with_what_it_accepted
 a_recovered_process_appends_something_new
