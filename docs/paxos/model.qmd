@@ -1,0 +1,182 @@
+# System model {#sec-model}
+
+This chapter fixes the assumptions under which the protocol's properties hold. It follows the
+model of Cachin, Guerraoui and Rodrigues [@cachin2011, ch. 2] where that model applies, and states
+each point at which this implementation's environment differs.
+
+## Processes and configurations {#sec-processes}
+
+The system consists of a finite set $\Pi$ of processes, each named by an identifier drawn from a
+totally ordered set. Processes communicate only by exchanging messages. A *configuration* is a pair
+$C = (e, M)$ of an *epoch* $e \in \mathbb{N}$ and a non-empty set of *members* $M \subseteq \Pi$.
+Epochs order configurations: the initial configuration has epoch $0$, and each reconfiguration
+produces the next epoch.
+
+Every member of a configuration plays three roles at once: replica, leader and acceptor. The survey
+separates these roles and notes in §4.4 that a deployment colocates them; this implementation
+adopts the colocated form throughout. A configuration with $|M| = 2f + 1$ members tolerates $f$
+faulty members. A *majority* of $C$ is any subset of $M$ with more than $|M|/2$ elements. Any two
+majorities of one configuration intersect. Majorities of two different configurations need not
+intersect, and the protocol never relies on their doing so (@sec-reconfiguration).
+
+## Failures and recovery {#sec-failures}
+
+A process may *crash*, losing all volatile state, and may later *recover*, starting again from what
+it wrote to stable storage. The interval between a start and the next crash is an *incarnation*.
+This is the crash-recovery model of Cachin, Guerraoui and Rodrigues [@cachin2011, ch. 2], with one
+refinement taken from §4.3 of the survey:
+
+> A process that suffers from a power failure but can recover from disk is not theoretically
+> considered crashed; it is simply slow for a while. Only a process that suffers a permanent disk
+> failure would be considered crashed.
+
+We adopt this classification and make it precise. A storage system *acknowledges* a write when the
+call that issues it returns.
+
+::: {#def-correct}
+## Correct process
+A process is *correct* in an execution if it eventually stops crashing and, on every recovery, its
+stable storage holds every write that storage acknowledged before the crash. A process that crashes
+and never recovers is *faulty*. A process that recovers without an acknowledged write has
+*lost storage*, and is treated as faulty from that recovery onwards.
+:::
+
+The protocol does not assume that lost storage is impossible. Disk firmware is known to acknowledge
+writes it has not persisted [@alagappan2018], so the protocol detects lost storage wherever another
+process witnessed the lost write, and the process that lost it then stops (@sec-durability). What a
+process does after losing storage is therefore outside the properties stated in this document,
+except for the property that it is detected when a witness exists.
+
+## Stable storage {#sec-storage}
+
+Each process has one *store*, accessed synchronously. A store holds two things:
+
+- a *record*: one value that each write replaces in full, and
+- a *sequence*: entries that each write appends.
+
+A store offers three operations. $\mathit{write}(r)$ replaces the record; $\mathit{append}(x)$ adds
+an entry; and $\mathit{compact}(r, \mathit{keep})$ replaces the record and *retires* every entry
+that does not satisfy the predicate $\mathit{keep}$. The store counts the writes and appends it has
+acknowledged, and a process can read that count. Compactions do not contribute to the count.
+
+Every handler in this implementation obeys one discipline, which the repository calls
+*durable-before-visible*: a write that a message or indication reveals precedes, in the text of the
+handler, the effect that reveals it. A process therefore never makes a promise it has no record of,
+independently of how the runtime buffers effects.
+
+### Defensive compaction {#sec-defensive-compaction}
+
+A compaction retires entries; it does not delete them. The runtime removes retired entries only
+after a configured delay, $\delta_{\mathit{collect}}$, has elapsed. The reason is the same firmware
+behaviour that motivates storage-loss detection. A device may persist the deletion of old entries
+while losing the record that made the deletion safe. If the deletion happened in the same step as
+the compaction, a crash in that interval would leave the process in a state it never held: the new
+entries gone and the old record restored, or the reverse. Deferring the deletion turns the loss of a
+compaction into a return to the state before it.
+
+This model admits one storage fault short of lost storage, which we name explicitly.
+
+::: {#def-lost-compaction}
+## Lost compaction
+A compaction is *lost* if a recovery within $\delta_{\mathit{collect}}$ of the compaction finds the
+record and the sequence as they stood immediately before it.
+:::
+
+Because a lost compaction returns the process to a state it held, the protocol need only ensure that
+every such earlier state is one from which it recovers correctly. This yields the rule that governs
+every compaction in the implementation:
+
+> A compaction holds only what is safe to lose.
+
+A promise, an accepted value, a peer's storage count and an installed snapshot are therefore writes,
+counted and acknowledged. A collection watermark, a snapshot the process took of its own state, and
+the retirement of a configuration are compactions.
+
+## Links and sessions {#sec-links}
+
+The book builds its abstractions over *fair-loss* links, which may drop any message, and recovers
+reliability by retransmission [@cachin2011, ch. 2]. This implementation runs over a *session link*,
+which models a connection-oriented transport such as TCP or QUIC.
+
+::: {#mod-session-link}
+| **Module:**
+| **Name:** SessionLink, **instance** *sl*.
+| **Request:** $\langle \mathit{sl}, \textit{Send} \mid q, m \rangle$: requests to send message $m$ to process $q$.
+| **Indication:** $\langle \mathit{sl}, \textit{Deliver} \mid p, m \rangle$: delivers message $m$ sent by process $p$.
+| **Indication:** $\langle \mathit{sl}, \textit{SessionEnded} \mid q, k \rangle$: the session with $q$ ended at epoch $k$.
+| **Indication:** $\langle \mathit{sl}, \textit{SessionEstablished} \mid q, k \rangle$: a new session with $q$ began at epoch $k$.
+| **Properties:**
+| SL1 [*session*($q$)] (*Reliable ordered delivery*): while a session with $q$ holds, every message sent to $q$ is delivered, in order, exactly once.
+| SL2 [*always*] (*No creation*): a message is delivered only if it was previously sent.
+
+Interface and properties of the session link
+:::
+
+A session link may lose messages only at the end of a session, and it reports that end. A layer
+above therefore knows *when* loss may have occurred, which a fair-loss link never tells it. This
+difference is the basis of the retransmission design in @sec-synod-retransmission: the protocol
+resends on the establishment of a session rather than on a timer.
+
+## Timing and leader election {#sec-timing}
+
+Safety holds in an asynchronous system: no property in this document that is tagged *always*
+depends on timing. Consensus is impossible to solve deterministically in an asynchronous system
+with even one crash [@fischer1985], so liveness requires an assumption, and the protocol takes the
+weakest one known to suffice for consensus: an eventual leader detector $\Omega$
+[@chandra1996; @cachin2011, ch. 2].
+
+::: {#mod-omega}
+| **Module:**
+| **Name:** EventualLeaderDetector, **instance** $\Omega$.
+| **Indication:** $\langle \Omega, \textit{Trust} \mid p \rangle$: indicates that process $p$ is trusted to be leader.
+| **Properties:**
+| ELD1 (*Eventual accuracy*): there is a time after which every correct process trusts some correct process.
+| ELD2 (*Eventual agreement*): there is a time after which no two correct processes trust different correct processes.
+
+Interface and properties of the eventual leader detector
+:::
+
+The implementation of $\Omega$ exchanges heartbeats and suspects a peer after a timeout
+$\delta_{\mathit{detect}}$. Its properties hold in executions that are eventually synchronous, with
+$\delta_{\mathit{detect}}$ exceeding the eventual bound on message delay by a margin; the repository
+states the full chain of conditions in [@recon-conditional]. We write "once $\Omega$ settles" for
+the suffix of an execution in which ELD1 and ELD2 hold and the trusted leader no longer changes.
+
+## Scopes {#sec-scopes}
+
+Cachin, Guerraoui and Rodrigues state each property of a module over the whole of an execution. The
+repository extends the notation so that a property may hold over each interval of a *scope*
+instead [@recon-scopes]. A scope partitions an execution into intervals whose boundaries are events
+on the module's interface. A property tagged $P[S]$ holds of every interval of $S$; a property tagged
+*always* is a property in the book's sense, and the extension is conservative over the book.
+
+Six scopes appear in this document:
+
+| Scope | An interval ends when | Observed by |
+|---|---|---|
+| *always* | never | none needed |
+| *session*($q$) | the transport session with $q$ ends | the session link |
+| *incarnation* | the process crashes | the recovering process, in its recovery handler |
+| *storage*($p$) | a witness observes that $p$ lost an acknowledged write | $p$ and the witness (@sec-durability) |
+| *membership* | the process leaves every configuration it serves | the replica (@sec-reconfiguration) |
+| *retention* | a command recurs more than $\mathit{RETAIN}$ slots after it was first decided | not observed; the scope is stated, not detected (@sec-replica-duplicates) |
+
+The rule that governs every layer is that a layer either *bridges* the end of a scope, because some
+redundancy it holds outlives the scope, or *propagates* it as an indication of its own. A layer that
+absorbs the end of a scope without doing either hides a lost guarantee from the layer above. The
+first attempt at this project made exactly that error [@recon-postmortem].
+
+## Commands, slots and ballots {#sec-notation-basic}
+
+A *command* is a triple $c = \langle \kappa, \mathit{cid}, \mathit{op} \rangle$ of the process
+$\kappa$ that submitted it, a request identifier $\mathit{cid}$ unique to $\kappa$, and an operation.
+An operation is an application operation, a reconfiguration naming a new member set, or a no-op.
+Commands are compared as whole values, so two submissions of the same operation are distinct
+commands.
+
+A *slot* is a positive integer; the replicated log assigns one command to each slot. A *ballot* is a
+pair $b = (r, \lambda)$ of a round $r \in \mathbb{N}$ and a leader $\lambda \in \Pi$, ordered
+lexicographically. Ballots are therefore totally ordered, and every ballot belongs to exactly one
+leader. Because rounds are natural numbers and $\Pi$ is finite, the order is a well-order, which
+the induction in @sec-synod-safety requires. A *pvalue* is a
+triple $\langle b, s, c \rangle$ of a ballot, a slot and a command.

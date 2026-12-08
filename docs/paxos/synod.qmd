@@ -1,0 +1,578 @@
+# The Synod protocol {#sec-synod}
+
+The Synod protocol decides, for each slot, one command among those proposed for it. It is the
+consensus core of Multi-Paxos: Figures 4, 6 and 7 of the survey, with the reductions of §4.1 and
+§4.2 applied and the liveness repairs of Liu, Chand and Stoller [@liu2019]. This chapter treats one
+*instance*, which runs over a fixed set of acceptors $A$. @sec-reconfiguration explains how the
+replica runs one instance per configuration. @sec-durability adds the storage handshake.
+
+## Specification {#sec-synod-spec}
+
+::: {#mod-synod}
+| **Module:**
+| **Name:** MultiPaxosSynod, **instance** *sy*, over acceptors $A$.
+| **Request:** $\langle \mathit{sy}, \textit{Propose} \mid s, c \rangle$: proposes command $c$ for slot $s$.
+| **Request:** $\langle \mathit{sy}, \textit{Applied} \mid s \rangle$: reports that the replica above has applied every slot below $s$.
+| **Request:** $\langle \mathit{sy}, \textit{CatchUp} \mid s \rangle$: asks a peer that has applied further for the decisions from slot $s$.
+| **Request:** $\langle \mathit{sy}, \textit{Teach} \mid q, s, c \rangle$: tells process $q$ that $c$ was decided for slot $s$.
+| **Indication:** $\langle \mathit{sy}, \textit{Decision} \mid s, c \rangle$: command $c$ is decided for slot $s$.
+| **Indication:** $\langle \mathit{sy}, \textit{Collected} \mid s \rangle$: slot $s$ lies below the collection watermark; no decision will be indicated for it here.
+| **Indication:** $\langle \mathit{sy}, \textit{CatchUpWanted} \mid q, s \rangle$: process $q$ asks for the decisions from slot $s$.
+| **Properties:**
+| S1 [*always*] (*Agreement*): if $\langle \textit{Decision} \mid s, c \rangle$ and $\langle \textit{Decision} \mid s, c' \rangle$ are indicated, at the same process or at two processes, then $c = c'$.
+| S2 [*always*] (*Validity*): if $\langle \textit{Decision} \mid s, c \rangle$ is indicated, then some process requested $\langle \textit{Propose} \mid s, c \rangle$.
+| S3 [*Ω settles*] (*Progress*): if a correct process requests $\langle \textit{Propose} \mid s, c \rangle$ and repeats the request for slot $s$ whenever an interval $\delta_{\mathit{repropose}}$ passes without an indication for $s$, then it eventually indicates $\langle \textit{Decision} \mid s, c' \rangle$ for some $c'$, or $\langle \textit{Collected} \mid s \rangle$.
+| S4 [*always*] (*Collection*): $\langle \textit{Collected} \mid s \rangle$ is indicated only if at least $\lfloor |A|/2 \rfloor + 1$ members of $A$ have reported applying every slot up to and including $s$.
+
+Interface and properties of the Synod protocol
+:::
+
+S1 and S2 hold in every execution in which no process loses storage (@def-correct), whatever the
+schedule of messages, crashes and recoveries. S3 holds once $\Omega$ settles on a correct leader,
+provided a majority of $A$ is correct and the sessions between that leader and the majority
+eventually stay established. It depends on the requester repeating its proposal; @sec-replica shows
+that the replica does. S4 is the condition that makes it safe to forget a slot: enough replicas hold
+its decision that a replica which missed it can learn it from them.
+
+The survey is explicit that the Synod protocol alone guarantees no progress. Its §3 observes that
+two leaders can preempt one another indefinitely "even in the absence of any failure whatsoever". S3
+therefore carries an assumption, and the assumption is $\Omega$.
+
+The module also carries the indications of the session link beneath it, $\textit{SessionEnded}$ and
+$\textit{SessionEstablished}$, unchanged: the Synod protocol acts on them but does not bridge them,
+so it propagates them.
+
+## Structure {#sec-synod-structure}
+
+One protocol per process holds both the acceptor of Figure 4 and the leader of Figure 7. Scouts and
+commanders (Figure 6) are not separate processes. A scout is a field of the leader holding a
+`waitfor` set and the pvalues collected so far; a commander is an entry in a map from slot to its
+`waitfor` set, ballot and command. The survey models them as threads because a thread is the
+cheapest way to say "wait for a majority" in the language of its pseudocode. Here they have no
+vocabulary of their own, so they are the leader's own bookkeeping.
+
+Two of the survey's constraints on their number become properties of the types. At most one scout
+exists, and only for the leader's own ballot: the field is an `Option`. At most one commander
+exists per slot: the map is keyed by slot and cleared whenever the leader's ballot changes.
+
+Folding the threads into fields has two consequences for the messages, and both are departures.
+First, a reply can no longer be routed by the identity of the thread that sent the request, so a
+$\textit{P2b}$ names its slot. Second, a late reply to an attempt that has exited can reach the
+current attempt; @sec-synod-stale shows that the figure's classification of such a reply is then
+wrong, and gives the classification used instead.
+
+## Algorithm {#sec-synod-algorithm}
+
+@alg-acceptor gives the acceptor. It differs from Figure 4 in one clause, the condition under which
+it accepts, and @sec-synod-accept-geq gives the reason. Every write precedes the message that
+reveals it.
+
+::: {#alg-acceptor}
+| **Implements:** MultiPaxosSynod, acceptor role (`on_p1a`, `on_p2a`).
+| **State:** $\mathit{ballot\_num} := \bot$; $\mathit{accepted} := \emptyset$, a map from slot to $(b, c)$; $\mathit{collected} := 0$.
+|
+| **upon event** $\langle \textit{P1a} \mid b \rangle$ **from** $\lambda$ **do**
+|     **if** $b > \mathit{ballot\_num}$ **then**
+|         $\mathit{ballot\_num} := b$; *write* record
+|     **send** $\langle \textit{P1b} \mid \mathit{ballot\_num}, \{\langle b', s, c\rangle : \mathit{accepted}[s] = (b', c)\}, \mathit{collected} \rangle$ **to** $\lambda$
+|
+| **upon event** $\langle \textit{P2a} \mid \langle b, s, c \rangle \rangle$ **from** $\lambda$ **do**
+|     **if** $b \geq \mathit{ballot\_num}$ **then**
+|         $\mathit{ballot\_num} := b$; $\mathit{accepted}[s] := (b, c)$; *append* $\langle b, s, c \rangle$
+|     **send** $\langle \textit{P2b} \mid \mathit{ballot\_num}, s \rangle$ **to** $\lambda$
+
+The acceptor
+:::
+
+The acceptor keeps one pvalue per slot, the one it accepted most recently (§4.1). It needs no
+comparison before overwriting, because its promise already orders its accepts: the stored ballot
+became $\mathit{ballot\_num}$ when it was stored, $\mathit{ballot\_num}$ never decreases, and the
+guard admits nothing below it. The comparison that matters is the leader's, when a scout combines
+the answers of several acceptors.
+
+@alg-leader-phase1 gives the leader's first phase. A leader starts a scout when $\Omega$ trusts it
+and it is neither active nor already running a scout. Before the first $\textit{P1a}$ under a new
+round, it writes the round, so that a leader that recovers never reuses a ballot.
+
+::: {#alg-leader-phase1}
+| **Implements:** MultiPaxosSynod, leader role, phase one (`maybe_scout`, `start_scout`, `on_p1b`, `adopted`, `preempted`).
+| **State:** $\mathit{leader\_ballot} := (0, \mathit{self})$; $\mathit{active} := \mathit{false}$; $\mathit{proposals} := \emptyset$; $\mathit{commanded} := \emptyset$; $\mathit{scout} := \bot$; $\mathit{trusted} := \bot$.
+|
+| **upon event** $\langle \Omega, \textit{Trust} \mid p \rangle$ **do**
+|     $\mathit{trusted} := p$; **if** $p = \mathit{self} \wedge \neg\mathit{active} \wedge \mathit{scout} = \bot$ **then** *start-scout*($\mathit{leader\_ballot}$)
+|
+| **procedure** *start-scout*($b$) **is**
+|     **if** $b.\mathit{round}$ exceeds the round on record **then** *write* the round
+|     $\mathit{scout} := (b, \mathit{waitfor} := A, \mathit{pvals} := \emptyset, \mathit{collected} := 0)$
+|     **for all** $\alpha \in A$ **do send** $\langle \textit{P1a} \mid b \rangle$ **to** $\alpha$
+|
+| **upon event** $\langle \textit{P1b} \mid b', r, w \rangle$ **from** $\alpha$ **such that** $\mathit{scout} \neq \bot$ **do**
+|     **if** $b' < \mathit{scout}.b$ **then return**  $\triangleright$ *a reply to an attempt that has exited*
+|     **if** $b' > \mathit{scout}.b$ **then** $\mathit{scout} := \bot$; *preempted*($b'$); **return**
+|     **for all** $\langle b'', s, c \rangle \in r$ **do** *keep-max*($\mathit{scout.pvals}, s, b'', c$)
+|     $\mathit{scout.collected} := \max(\mathit{scout.collected}, w)$; $\mathit{scout.waitfor} := \mathit{scout.waitfor} \setminus \{\alpha\}$
+|     **if** $|\mathit{scout.waitfor}| < |A|/2$ **then** *adopted*($\mathit{scout}$); $\mathit{scout} := \bot$
+|
+| **procedure** *adopted*($b, \mathit{pvals}, w$) **is**
+|     **if** $b \neq \mathit{leader\_ballot}$ **then return**
+|     $\mathit{proposals} := (\mathit{proposals} \lhd \mathit{pmax}(\mathit{pvals})) \lhd \mathit{commanded}$; $\mathit{active} := \mathit{true}$  $\triangleright$ *what this ballot commanded wins*
+|     remove from $\mathit{proposals}$ and $\mathit{commanded}$ every slot below $w$; **if** $w > \mathit{collected}$ **then** $\mathit{collected} := w$; *write* record
+|     **for all** $\langle s, c \rangle \in \mathit{proposals}$ **do** *start-commander*($s, c$)
+|
+| **procedure** *preempted*($b'$) **is**
+|     **if** $b' \leq \mathit{leader\_ballot}$ **then return**
+|     $\mathit{active} := \mathit{false}$; $\mathit{leader\_ballot} := (b'.\mathit{round} + 1, \mathit{self})$; $\mathit{commanders} := \emptyset$; $\mathit{commanded} := \emptyset$; $\mathit{scout} := \bot$
+|     **if** $\mathit{trusted} = \mathit{self}$ **then** *start-scout*($\mathit{leader\_ballot}$)
+
+The leader, phase one
+:::
+
+Here $\mathit{keep\text{-}max}$ stores $(b'', c)$ for slot $s$ unless the scout already holds a pvalue
+for $s$ with a ballot at least $b''$, and $\mathit{pmax}$ maps each slot to the command of the
+highest-ballot pvalue held for it. The operator $\lhd$ is the survey's: $x \lhd y$ is $y$ together
+with every element of $x$ whose slot $y$ does not mention. The map $\mathit{commanded}$ holds every
+command the leader has sent a $\textit{P2a}$ for under its current ballot; @sec-synod-open-rerun
+explains why an adoption lays it over $\mathit{pmax}$.
+
+@alg-leader-phase2 gives the second phase, the handling of proposals and the announcement of
+decisions.
+
+::: {#alg-leader-phase2}
+| **Implements:** MultiPaxosSynod, leader role, phase two (`on_propose`, `start_commander`, `on_p2b`, `decide`, `on_decision`).
+| **State:** $\mathit{commanders} := \emptyset$, a map from slot to $(b, c, \mathit{waitfor})$; $\mathit{decided} := \emptyset$, a map from slot to command.
+|
+| **upon event** $\langle \mathit{sy}, \textit{Propose} \mid s, c \rangle$, or $\langle \textit{Propose} \mid s, c \rangle$ **from** $q$, **do**
+|     **if** the proposal came from $q$ **and** $\mathit{decided}[s] = c'$ **then send** $\langle \textit{Decision} \mid s, c' \rangle$ **to** $q$; **return**
+|     **if** $s < \mathit{collected}$ **then trigger** $\langle \mathit{sy}, \textit{Collected} \mid s \rangle$; **return**
+|     **if** $\mathit{active}$ **then**
+|         **if** $s \notin \mathit{proposals}$ **then** $\mathit{proposals}[s] := c$; *start-commander*($s, c$)
+|     **else if** $\mathit{trusted} = \mathit{self}$ **then**
+|         **if** $s \notin \mathit{proposals}$ **then** $\mathit{proposals}[s] := c$
+|     **else if** the proposal is local **and** $\mathit{trusted} \neq \bot$ **then**
+|         remove $s$ from $\mathit{proposals}$; **send** $\langle \textit{Propose} \mid s, c \rangle$ **to** $\mathit{trusted}$
+|
+| **procedure** *start-commander*($s, c$) **is**
+|     $\mathit{commanded}[s] := c$; $\mathit{commanders}[s] := (\mathit{leader\_ballot}, c, A)$
+|     **for all** $\alpha \in A$ **do send** $\langle \textit{P2a} \mid \langle \mathit{leader\_ballot}, s, c \rangle \rangle$ **to** $\alpha$
+|
+| **upon event** $\langle \textit{P2b} \mid b', s \rangle$ **from** $\alpha$ **such that** $s \in \mathit{commanders}$ **do**
+|     $(b, c, W) := \mathit{commanders}[s]$
+|     **if** $b' < b$ **then return**
+|     **if** $b' > b$ **then** remove $s$ from $\mathit{commanders}$; *preempted*($b'$); **return**
+|     $W := W \setminus \{\alpha\}$
+|     **if** $|W| < |A|/2$ **then** remove $s$ from $\mathit{commanders}$; *decide*($s, c$)
+|
+| **procedure** *decide*($s, c$) **is**
+|     $\mathit{decided}[s] := c$
+|     **for all** $q \in A \setminus \{\mathit{self}\}$ **do send** $\langle \textit{Decision} \mid s, c \rangle$ **to** $q$
+|     **trigger** $\langle \mathit{sy}, \textit{Decision} \mid s, c \rangle$
+|
+| **upon event** $\langle \textit{Decision} \mid s, c \rangle$ **from** $q$ **do**
+|     **if** $s \notin \mathit{decided}$ **then** $\mathit{decided}[s] := c$
+|     **trigger** $\langle \mathit{sy}, \textit{Decision} \mid s, c \rangle$
+
+The leader, phase two and decisions
+:::
+
+Under the colocation of §4.4 a replica proposes to its local leader only. A leader that can act on
+the proposal does so; one that cannot forwards it to the process $\Omega$ trusts. A proposal that
+arrived from another process is never forwarded again, so a proposal travels at most two hops even
+when two detectors disagree.
+
+### Retransmission and escalation {#sec-synod-retransmission}
+
+The survey's pseudocode assumes that no message is lost. Over a session link a message can be lost
+only at the end of a session, and the link reports that end. The leader therefore resends on the
+*establishment* of a session: to the peer that just reconnected, it resends the $\textit{P1a}$ of a
+running scout or the $\textit{P2a}$ of each commander still waiting for that peer. A periodic sweep
+provides a backstop and two escalations (@alg-sweep).
+
+::: {#alg-sweep}
+| **Implements:** MultiPaxosSynod, retransmission (`resend_to`, `sweep`).
+| **Parameters:** $\delta_{\mathit{escalate}}$; $\delta_{\mathit{resend}} := \delta_{\mathit{escalate}}/2$.
+|
+| **upon event** $\langle \mathit{sl}, \textit{SessionEstablished} \mid q, k \rangle$ **do**
+|     **if** $\mathit{scout} \neq \bot \wedge q \in \mathit{scout.waitfor}$ **then send** $\langle \textit{P1a} \mid \mathit{scout}.b \rangle$ **to** $q$
+|     **else if** $\mathit{active}$ **then for all** $(s, (b, c, W)) \in \mathit{commanders}$ **with** $q \in W$ **do send** $\langle \textit{P2a} \mid \langle b, s, c \rangle \rangle$ **to** $q$
+|
+| **upon event** $\langle \textit{Timeout} \rangle$ **do**  $\triangleright$ *every* $\delta_{\mathit{sweep}}$
+|     **if** $\mathit{scout} \neq \bot$ **then**
+|         **if** the scout started $\delta_{\mathit{escalate}}$ ago **then** *start-scout*($\mathit{scout}.b$)  $\triangleright$ *lost* P1a
+|         **else if** it last sent $\delta_{\mathit{resend}}$ ago **then** resend $\textit{P1a}$ to $\mathit{scout.waitfor}$
+|     **else if** $\mathit{active}$ **then**
+|         **if** some commander started $\delta_{\mathit{escalate}}$ ago **then**  $\triangleright$ *lost preemption*
+|             $\mathit{active} := \mathit{false}$; $\mathit{commanders} := \emptyset$; *start-scout*($\mathit{leader\_ballot}$)  $\triangleright$ *keeps* commanded
+|         **else for all** commanders that last sent $\delta_{\mathit{resend}}$ ago **do** resend $\textit{P2a}$ to their $W$
+
+Retransmission and escalation
+:::
+
+The three cases of the sweep correspond to the three Synod liveness violations of Liu, Chand and
+Stoller. A lost $\textit{P1a}$ leaves a scout without a majority and without a preemption; the scout
+restarts. A lost $\textit{P2b}$ leaves a slot undecided; the commander resends. A lost
+preemption is the case a naive design mishandles. A majority has adopted a higher ballot, so
+resending $\textit{P2a}$ can never succeed, and the leader must return to phase one, where the
+acceptors' answers name the higher ballot and the leader learns that it was preempted.
+
+Both restarts run phase one again under the *same* ballot. For a lost $\textit{P1a}$ this is
+idempotent. For a lost preemption it is how the leader learns what it missed, and choosing a higher
+ballot instead would discard phase-two work already accepted under the current ballot. Rerunning
+under the same ballot carries an obligation the survey never had to state, which
+@sec-synod-open-rerun sets out.
+
+The sweep decides how often the question is asked; $\delta_{\mathit{resend}}$ decides how often it is
+answered. An earlier version resent on every sweep, with the sweep period below the delivery bound,
+and phase two cost 3.6 times the messages the algorithm requires. The threshold now sits between a
+round trip and the escalation, and the sweep may be as frequent as the implementation likes.
+
+### Collection {#sec-synod-collection}
+
+The replica above reports, periodically, the slot below which it has applied everything. Each
+process sends its report to every member and keeps the latest report it has received from each. The
+*watermark* is the highest slot $w$ such that at least $\lfloor |A|/2 \rfloor + 1$ members have
+reported applying everything below $w$. When the watermark rises, the process discards, in memory,
+every accepted pvalue, proposal and decision below it, and records the new watermark by a compaction
+that retires the accepts below it (@alg-collect).
+
+::: {#alg-collect}
+| **Implements:** MultiPaxosSynod, collection (`on_applied`, `watermark`, `collect`).
+| **State:** $\mathit{reported} := \emptyset$, a map from member to slot.
+|
+| **upon event** $\langle \mathit{sy}, \textit{Applied} \mid s \rangle$ **do**
+|     *note*($\mathit{self}, s$); **for all** $q \in A \setminus \{\mathit{self}\}$ **do send** $\langle \textit{Applied} \mid s \rangle$ **to** $q$
+|
+| **upon event** $\langle \textit{Applied} \mid s \rangle$ **from** $q$ **do** *note*($q, s$)
+|
+| **procedure** *note*($q, s$) **is**
+|     $\mathit{reported}[q] := \max(\mathit{reported}[q], s)$; $w :=$ the $(\lfloor |A|/2 \rfloor + 1)$-th largest value in $\mathit{reported}$
+|     **if** $w > \mathit{collected}$ **then**
+|         $\mathit{collected} := w$; *compact*(record with $\mathit{collected} = w$, keep accepts with slot $\geq w$)
+|         discard $\mathit{accepted}$, $\mathit{proposals}$ and $\mathit{decided}$ below $w$
+
+Collection below the watermark
+:::
+
+Collection creates a hazard that the survey names in §4.2. Before it, an acceptor that reports
+nothing for a slot has accepted nothing for it. After it, an acceptor may report nothing because it
+has forgotten the slot. The $\textit{P1b}$ therefore carries the acceptor's watermark, and a leader
+skips every slot below the highest watermark in its majority. The implementation enforces the skip
+in two places. $\textit{adopted}$ drops proposals below the watermark it learned, which covers what
+the leader already held, and a $\textit{Propose}$ below the leader's watermark is refused with
+$\textit{Collected}$, which covers a proposal that arrives later. The survey needs only the first,
+because its replica never proposes below its own position; a port cannot assume that of its caller,
+and a test split a slot when only the first was present.
+
+Collection also costs something. The $f$ replicas that may lag behind the watermark can no longer
+learn the decisions they missed from the leaders, which have discarded them. §4.2 supplies the
+remedy: "replicas can learn decisions, and the application state that results from those
+decisions, from one another". A refused proposal raises $\textit{Collected}$, the replica asks a
+peer with $\textit{CatchUp}$, and the peer's replica answers with $\textit{Teach}$, or with a
+snapshot when it no longer holds the decisions either (@sec-replica-snapshots).
+
+## Correctness {#sec-synod-correctness}
+
+### Safety {#sec-synod-safety}
+
+We say that command $c$ is *chosen* for slot $s$ at ballot $b$ if a majority of $A$ has accepted
+$\langle b, s, c \rangle$, that is, each member of the majority has at some time executed the
+acceptor's accept branch for that pvalue. The proof follows §2.4 of the survey, with three changes:
+an acceptor keeps one pvalue per slot (§4.1), it accepts under $b \geq \mathit{ballot\_num}$, and
+slots below a watermark are forgotten (§4.2).
+
+Throughout, we assume that no process loses storage. A recovered acceptor then holds a promise at
+least as high as any ballot it revealed, and every pvalue it accepted above its watermark: the
+promise is written before the $\textit{P1b}$ that reveals it, each accept is appended before the
+$\textit{P2b}$ that reveals it, and recovery takes the promise to be the higher of the recorded
+promise and the highest ballot among the recovered accepts. A lost compaction returns an acceptor
+to a lower watermark and to accepts it held before the compaction, which is a state it held; every
+invariant below that holds of the earlier state therefore continues to hold.
+
+::: {#lem-acceptor-monotone}
+## Acceptor monotonicity
+For every acceptor $\alpha$: (i) $\alpha.\mathit{ballot\_num}$ never decreases; (ii) every pvalue
+$\alpha$ accepts has a ballot equal to $\alpha.\mathit{ballot\_num}$ immediately after the accept;
+(iii) for each slot $s$, the ballots of the pvalues $\alpha$ accepts for $s$ never decrease, so the
+pvalue $\alpha$ reports for $s$ has the highest ballot among those it has accepted for $s$ since its
+watermark passed below $s$.
+:::
+
+::: {.proof}
+Both handlers assign $\mathit{ballot\_num}$ only a value at least its current one, and recovery
+restores a value at least the highest revealed, which gives (i). The accept branch runs only when
+$b \geq \mathit{ballot\_num}$ and sets $\mathit{ballot\_num} := b$, which gives (ii). For (iii), an
+accept for $s$ at ballot $b$ happens when $b \geq \mathit{ballot\_num}$; by (i) and (ii) every earlier
+accept for $s$ had a ballot at most the value of $\mathit{ballot\_num}$ at that time, hence at most
+$b$. The acceptor overwrites $\mathit{accepted}[s]$ on each accept, so it holds the latest, which is
+the highest.
+:::
+
+::: {#lem-no-late-accept}
+## No accept below a promise
+If acceptor $\alpha$ sends $\langle \textit{P1b} \mid b', \ldots \rangle$, then $\alpha$ never
+afterwards accepts a pvalue with a ballot below $b'$.
+:::
+
+::: {.proof}
+When $\alpha$ sends the $\textit{P1b}$, $\alpha.\mathit{ballot\_num} = b'$. By
+@lem-acceptor-monotone (i) it stays at least $b'$, and the accept branch requires
+$b \geq \mathit{ballot\_num}$.
+:::
+
+The leader's side rests on one invariant, which the survey calls C1, and which the next statement
+makes precise for this implementation.
+
+::: {#def-c1}
+## Single command per ballot and slot (C1)
+For every ballot $b$ and slot $s$, every $\textit{P2a}$ ever sent with ballot $b$ and slot $s$ carries
+the same command.
+:::
+
+In the survey C1 holds because a leader spawns at most one commander per ballot and slot, and adopts
+each ballot once. Here a ballot can be adopted twice, because the escalation of @alg-sweep reruns
+phase one under the same ballot, so C1 needs its own argument.
+
+::: {#lem-c1}
+## C1 holds
+For every ballot $b$ and slot $s$, every $\textit{P2a}$ sent with ballot $b$ and slot $s$ carries the
+same command.
+:::
+
+::: {.proof}
+A ballot names its leader, so only that leader sends $\textit{P2a}$ under $b$. A leader writes a
+round before its first $\textit{P1a}$ under it, and a recovered leader starts at the round after the
+one on record, so two incarnations never share a ballot. Consider one incarnation holding $b$.
+
+Every $\textit{P2a}$ under $b$ for $s$ is sent by *start-commander*$(s, c)$, or resent by the sweep or
+on a session's establishment from a commander that *start-commander* created. *start-commander*
+records $\mathit{commanded}[s] := c$, and $\mathit{commanded}$ is cleared only when the ballot
+changes. It suffices to show that once $\mathit{commanded}[s] = c$, every later call
+*start-commander*$(s, c')$ under $b$ has $c' = c$.
+
+Such a call comes from *adopted* or from a $\textit{Propose}$ while active. In *adopted*,
+$\mathit{proposals}$ is overlaid with $\mathit{commanded}$ before commanders start, so
+$\mathit{proposals}[s] = c$. A $\textit{Propose}$ while active starts a commander only if
+$s \notin \mathit{proposals}$. Being active means an adoption under $b$ has run since the leader last
+became inactive, and that adoption set $\mathit{proposals}[s] = c$. Between then and now,
+$\mathit{proposals}[s]$ is removed only by collection, which removes $\mathit{commanded}[s]$ with it
+and refuses any later proposal below the watermark, or by forwarding, which happens only while the
+leader is inactive. So $s \in \mathit{proposals}$, and no commander starts.
+:::
+
+::: {#thm-synod-agreement}
+## Agreement
+If $c$ is chosen for slot $s$ at ballot $b$, then every $\textit{P2a}$ with slot $s$ and a
+ballot $b' \geq b$ carries $c$.
+:::
+
+::: {.proof}
+By induction on $b'$ over the ballots at least $b$, which are well-ordered (@sec-notation-basic).
+
+*Case $b' = b$.* Every acceptor in the majority that chose $c$ accepted $\langle b, s, c \rangle$,
+which some $\textit{P2a}$ carried. By C1 every $\textit{P2a}$ for $\langle b, s \rangle$ carries $c$.
+
+*Case $b' > b$.* Suppose a $\textit{P2a}$ $\langle b', s, c' \rangle$ is sent. Only the leader of $b'$
+sends $\textit{P2a}$ under $b'$, and it does so only while active at $b'$, so it previously executed
+*adopted*$(b', \mathit{pvals}, w)$ on the answers of a majority $Q'$ of $A$, each of which sent
+$\langle \textit{P1b} \mid b', r_\alpha, w_\alpha \rangle$. Consider the last adoption at $b'$ that
+preceded the send; the command $c'$ is either $\mathit{pmax}(\mathit{pvals})[s]$ or, if
+$\mathit{pvals}$ holds nothing for $s$, a command the leader already held in $\mathit{proposals}$
+or received in a $\textit{Propose}$ afterwards. Since the leader commanded slot $s$, $s \geq w$, where
+$w$ is the highest watermark reported in $Q'$.
+
+Let $Q$ be the majority that chose $c$ at $b$. $Q \cap Q' \neq \emptyset$; let $\alpha$ be in both.
+By @lem-no-late-accept, $\alpha$ accepted $\langle b, s, c \rangle$ before it sent its $\textit{P1b}$
+at $b'$, because $b < b'$. Its watermark when it sent that $\textit{P1b}$ was at most $w \leq s$,
+so it had not forgotten slot $s$, and by @lem-acceptor-monotone (iii) it reported for $s$ a pvalue
+$\langle b_\alpha, s, c_\alpha \rangle$ with $b \leq b_\alpha$. Every ballot an acceptor in $Q'$
+reports is at most $b'$, since $\mathit{ballot\_num} = b'$ when it answers. Hence $\mathit{pvals}$
+holds a pvalue for $s$, and its maximum $\langle b^*, s, c^* \rangle$ satisfies $b \leq b^* \leq b'$,
+and $c' = c^*$.
+
+If $b^* < b'$, the pvalue $\langle b^*, s, c^* \rangle$ was accepted by some acceptor, so some
+$\textit{P2a}$ carried it, and by the induction hypothesis $c^* = c$. If $b^* = b'$, some acceptor
+accepted a $\textit{P2a}$ $\langle b', s, c^* \rangle$, and by C1 it carries the same command as every
+other $\textit{P2a}$ for $\langle b', s \rangle$, including the one we started from; that is,
+$c^* = c'$, which is consistent but does not yet give $c' = c$. In that case consider the first
+$\textit{P2a}$ for $\langle b', s \rangle$; it follows an adoption at $b'$ in which no acceptor could
+yet report a pvalue at $b'$ for $s$, so the argument above applies to it with $b^* < b'$ and shows
+that it carries $c$. By C1, $c' = c$.
+:::
+
+::: {#cor-s1}
+S1 holds: no two different commands are decided for the same slot.
+:::
+
+::: {.proof}
+A process indicates $\langle \textit{Decision} \mid s, c \rangle$ in three ways: a commander of its own
+counted a majority of $\textit{P2b}$ for $\langle b, s \rangle$; it received a $\textit{Decision}$
+message; or, at the replica, it learned the decision from a peer's $\textit{Teach}$ or snapshot. A
+$\textit{Decision}$ message is sent only by a commander that counted a majority, or by a process
+answering from its $\mathit{decided}$ map or its replica's decisions, which hold only commands
+indicated as decided. By induction over the order of events, every decision therefore originates in
+a commander that counted a majority of $\textit{P2b}$ $(b, s)$ from distinct acceptors.
+
+An acceptor sends $\textit{P2b}$ $(b, s)$ with $\mathit{ballot\_num} = b$ only if it executed the
+accept branch for a $\textit{P2a}$ with ballot $b$ and slot $s$; by C1 that $\textit{P2a}$ carried the
+commander's command. So a majority accepted $\langle b, s, c \rangle$ and $c$ is chosen at $b$. If $c$
+is chosen at $b$ and $c'$ at $b'$ with $b \leq b'$, @thm-synod-agreement gives $c' = c$.
+:::
+
+::: {#thm-s2}
+## Validity
+S2 holds: every decided command was proposed for its slot.
+:::
+
+::: {.proof}
+A leader sends $\textit{P2a}$ $\langle b, s, c \rangle$ only for a pair $\langle s, c \rangle$ in its
+$\mathit{proposals}$. That map receives pairs from two sources: a $\textit{Propose}$ for $s$ with
+command $c$, or $\mathit{pmax}$ of the pvalues reported in phase one, each of which some acceptor
+accepted from some earlier $\textit{P2a}$. By induction on the order in which $\textit{P2a}$ messages
+are sent, every one of them carries a command proposed for its slot. A decision is a command a
+majority accepted, which a $\textit{P2a}$ carried.
+:::
+
+S4 holds by construction: the watermark is the $(\lfloor |A|/2 \rfloor + 1)$-th largest reported
+position, reports only increase, and $\textit{Collected}$ is indicated only below the watermark.
+
+### Running phase one again under the same ballot {#sec-synod-open-rerun}
+
+@lem-c1 depends on the overlay of $\mathit{commanded}$ in *adopted*, and an earlier version of the
+implementation lacked it. Without the overlay, a rerun of phase one under ballot $b$ replaces
+$\mathit{proposals}[s]$ with $\mathit{pmax}(\mathit{pvals})[s]$. Suppose the leader had already sent
+$\langle b, s, c \rangle$, and the second majority contains no acceptor that accepted it but contains
+one that accepted $\langle b_0, s, c^* \rangle$ with $b_0 < b$ and $c^* \neq c$. The leader then
+sends $\langle b, s, c^* \rangle$, and C1 fails. Agreement fails with it: acceptors holding
+$\langle b, s, c \rangle$ and $\langle b, s, c^* \rangle$ report equal ballots for $s$ to a later
+leader, and *keep-max* retains whichever answer arrived first, so a later ballot can choose $c$ after
+$c^*$ was decided.
+
+A fully running leader is shielded from this by its own acceptor, which accepts each of the leader's
+$\textit{P2a}$ at once and answers the leader's $\textit{P1a}$ first, so every rerun majority
+reports $\langle b, s, c \rangle$. A recovering leader is not shielded, because its acceptor
+withholds answers during the storage handshake of @sec-durability. The test
+`a_leader_rerunning_phase_one_under_its_own_ballot_never_commands_a_second_value_for_a_slot` drives
+five acceptors through that schedule. Without the overlay, slot 1 receives two decisions, 777 and
+111.
+
+The overlay is sound because the first adoption under $b$ already made $c$ the command ballot $b$ may
+choose for $s$ (@thm-synod-agreement, applied to the first $\textit{P2a}$ under $b$), and by C1
+anything accepted under $b$ for $s$ is $c$. The alternative repair, escalating to a fresh ballot as
+Figure 7 does after a preemption, would also restore C1, at the cost of a durable round write per
+escalation and of the accepted work the same-ballot rerun exists to keep.
+
+The gap was found while writing @sec-synod-safety, not by the test suite. The proof of agreement
+takes C1 as a step, and on this one path the step could not be justified from the code. The
+repository's safety audit, which removes each clause the argument rests on and requires the
+registered tests to fail (@sec-evidence-mutation), could not have found it, because the clause it
+needed did not exist to be removed. It is now a mutation of its own, `synod-rerun-forgets-commanded`.
+
+### Liveness {#sec-synod-liveness}
+
+We argue S3 informally, in the manner of Cachin, Guerraoui and Rodrigues for their leader-driven
+consensus [@cachin2011, ch. 5]. Fix an execution with the following properties after some time
+$t_0$: $\Omega$ has settled on a correct process $\ell$; a majority $Q$ of $A$ is correct, has
+completed any recovery handshake, and holds sessions with $\ell$ that do not end; message delay is
+bounded by $\Delta$; and $\delta_{\mathit{escalate}}$ exceeds the time to complete one phase with $Q$.
+
+After $t_0$ no process other than $\ell$ starts a scout, because only a trusted process does. If
+$\ell$ is not active, it starts a scout when $\Omega$ trusts it or when it is preempted. A scout
+either completes with the answers of $Q$, is preempted, or is restarted after
+$\delta_{\mathit{escalate}}$. Each preemption raises $\ell$'s ballot above the one that beat it. The
+ballots of processes other than $\ell$ stop increasing after $t_0$, because none of them runs phase
+one, so after finitely many preemptions $\ell$ holds the highest ballot any acceptor has seen, and its
+next scout completes. $\ell$ is then active.
+
+An active $\ell$ starts a commander for each proposal it holds or receives. With no higher ballot in
+the system, every acceptor of $Q$ accepts, and the commander completes within a round trip, or
+within $\delta_{\mathit{resend}}$ plus a round trip if a message was lost before $t_0$. The decision is
+sent to every member and indicated at $\ell$.
+
+A correct process $p$ that proposes for $s$ either has its proposal forwarded to $\ell$ or, if its
+own detector has not yet settled, has it dropped. In both cases it repeats the proposal after
+$\delta_{\mathit{repropose}}$, and once its detector has settled the repeat reaches $\ell$. Then either
+$\ell$ has decided $s$ and answers with the decision, or $s$ is open and $\ell$ commands it, or $s$ is
+below $\ell$'s watermark and $\ell$ answers with $\textit{Collected}$. In each case $p$ eventually
+indicates $\textit{Decision}$ or $\textit{Collected}$ for $s$.
+
+## Departures from the source, and their reasons {#sec-synod-departures}
+
+Each departure below is stated in full in the module's own documentation, beside the code it
+concerns. @sec-decisions collects them with the alternatives considered.
+
+### A $\textit{P2b}$ names its slot
+
+Figure 4 answers a $\textit{P2a}$ with $\langle \textit{p2b}, \alpha, b \rangle$, and the commander
+thread that sent the request receives it. Without threads, a leader running commanders for several
+slots cannot tell from $\langle \textit{p2b}, \alpha, b \rangle$ which of them is answered. The slot
+was already determined by the request, so adding it changes no guarantee.
+
+### A reply below the current ballot is stale {#sec-synod-stale}
+
+Figures 6(a) and 6(b) treat any reply whose ballot differs from the attempt's as a preemption. For a
+thread that is sound, since a reply to an earlier attempt is addressed to a thread that has exited.
+A scout that is a field receives such replies. Taken literally, the figure then discards the
+running scout on a late answer to the previous attempt, the leader ignores the reported
+"preemption" because its ballot is lower, and the leader is left with no scout, inactive, while
+$\Omega$ continues to trust it. A test measured this before the guard existed. The implementation
+classifies a reply against the attempt it reaches: above is a preemption, equal is an answer, below
+is stale and discarded.
+
+### The acceptor accepts under $b \geq \mathit{ballot\_num}$ {#sec-synod-accept-geq}
+
+Figure 4 accepts only when $b = \mathit{ballot\_num}$, and the commander treats any reply naming a
+different ballot as a preemption. These compose because §2.3 asserts that every $\textit{P2b}$
+carries a ballot at least the request's, and that assertion depends on the acceptor having seen
+phase one before phase two. Over a session link it may not have: a $\textit{P1a}$ lost at a session
+ending, a scout that completes without that acceptor, and a retransmitted $\textit{P2a}$ that then
+reaches it with $\mathit{ballot\_num} < b$. Under the survey's text the acceptor refuses, the
+commander reads the lower ballot as a preemption and exits, and the leader ignores the preemption.
+The slot then has no commander until the escalation.
+
+The implementation takes the condition of the 2011 report, which is also the repair Liu, Chand and
+Stoller give for what they call the useless-replies issue. @lem-acceptor-monotone shows that
+safety is unaffected: the acceptor still adopts ballots monotonically, and still never accepts
+below a ballot it has adopted.
+
+### Liveness comes from $\Omega$
+
+§3 has a preempted leader monitor its rival by pinging, with an additive-increase,
+multiplicative-decrease timeout, and names the concept failure detection. The implementation
+composes an eventual leader detector instead, and a leader runs phase one only while trusted. A
+preemption moves the leader's ballot past the one that beat it but starts no scout unless the leader
+is still trusted, which ends the duel that §3 describes. $\Omega$ names one leader where the source's
+scheme lets any correct leader win a race; it is the stronger assumption and the simpler mechanism.
+Its cost is that a correct process $\Omega$ never trusts never leads.
+
+### Colocation, forwarding and answering a decided slot {#sec-synod-colocation}
+
+Under §4.4 the replica sends each proposal to its local leader, and a leader that cannot act on it
+forwards it to the process $\Omega$ trusts. A commander announces its decision to every member,
+because every replica needs it. The cost is that delivery of a proposal now depends on the detector:
+a proposal forwarded to a leader that has crashed is lost, and the replica's re-proposal
+(@sec-replica-repropose) recovers it.
+
+A decision is announced once, by the commander that counted the majority. A process the announcement
+missed has no other source, because nothing retransmits a decision after its commander has exited.
+The leader therefore keeps the slots it has seen decided, with their commands, and answers a
+re-proposal for one of them with the decision, sent to the asker alone. This is the leader's half of
+the repair Liu, Chand and Stoller give for their fourth violation. The command in the answer comes
+from the decision and never from $\mathit{proposals}$: a leader that commanded another value, was
+preempted and never adopted again still holds that value in $\mathit{proposals}$, and answering from
+it would report a command that was never chosen.
+
+A leader that has yielded forwards even a slot it holds a proposal for. Otherwise the guard
+$s \notin \mathit{proposals}$ would drop every later proposal its own replica made for that slot,
+and the re-proposal that exists to recover a stalled slot would be defeated by the process's own
+memory.
+
+### Both reductions of §4
+
+§4 opens by saying that "the described protocol is not practical", and gives two reductions. Both
+are applied. §4.1 keeps one pvalue per slot per acceptor instead of one per ballot and slot; §4.2
+collects below a watermark. With §4.1 a choice can outlive every record of it: the survey's own
+example has a majority accept $\langle \langle 0, \lambda \rangle, 1, c \rangle$ and a later leader
+overwrite one of the two copies, after which no majority stores the chosen pvalue. Agreement
+survives, because every later ballot had to read the maximum from a majority, and the proof of
+@thm-synod-agreement carries the choice forward through that chain of adoptions rather than through
+anything still stored. One consequence for testing: a checker that reads acceptor state can no
+longer see what was chosen, and the suite's checker reads the trace of messages instead.

@@ -1,0 +1,67 @@
+# Preface {.unnumbered}
+
+This document specifies the Multi-Paxos implementation in the `recon` repository and argues for its
+correctness. It covers two modules of the crate `recon-protocols`: `multi_paxos_synod`, which
+decides one command per slot, and `multi_paxos_replica`, which orders those decisions into a log,
+applies them to a state machine, and changes the membership. Together they implement a replicated
+state machine that tolerates crashes, recoveries, lost messages and a bounded class of storage
+faults, and that changes its own membership by commands decided in the log.
+
+## Purpose {.unnumbered}
+
+The repository already documents each module beside its code. That documentation quotes the
+pseudocode of the source and states each departure from it, so a reader can check the code against
+the page. It does not give a single account of the protocol as built. The departures are spread
+across two files of several thousand lines, each argued locally, and the safety argument for the
+whole never appears in one place. This document supplies that account. It states what the protocol
+guarantees, gives the algorithm, proves the safety properties, argues the liveness properties under
+stated assumptions, and records each decision that separates the implementation from its source
+together with the reason for it.
+
+## Sources {.unnumbered}
+
+The algorithm is that of van Renesse and Altinbuken, *Paxos Made Moderately Complex*
+[@vanrenesse2015], which presents the reconfigurable multi-decree Paxos of Lamport [@lamport1998;
+@lamport2001] as a set of processes (replicas, leaders, scouts, commanders and acceptors)
+guided by invariants. **The edition matters.** A Cornell technical report of the same title
+[@vanrenesse2011] predates the survey; it numbers its figures differently, its replica has no
+window, and its acceptor differs from the survey's in the one clause on which this implementation
+departs. All figure and section numbers in this document refer to the 2015 survey.
+
+The implementation is cross-checked against Liu, Chand and Stoller [@liu2019], who specify the same
+algorithm in DistAlgo, check its safety in TLA+, and report four liveness violations that arise when
+messages can be lost. Three of those four, and a further issue in the acceptor, concern the Synod
+protocol; the fourth concerns the replica. All are addressed here, and each is cited where it
+applies.
+
+The presentation follows Cachin, Guerraoui and Rodrigues [@cachin2011]. Each abstraction is a
+*module* with an interface of request and indication events and a list of properties, and each
+algorithm is written as a set of event handlers. The repository extends that notation with *scopes*
+[@recon-scopes], which bound each property to an interval whose end is an observable event, and
+this document uses the extension throughout.
+
+## Reading this document {.unnumbered}
+
+Part I fixes the system model and describes the architecture: how a protocol is structured as an
+event-driven state machine without input or output of its own, how layers compose, and how the
+Multi-Paxos stack and its durable record are assembled. Part II presents the protocol in four
+chapters: the Synod protocol, the replica, durability and recovery, and reconfiguration. Each
+chapter gives the module, the algorithm, the correctness argument, and the departures from the
+source. Part III assesses the result: the resources the protocol consumes, and the evidence on
+which its claims rest.
+
+@sec-decisions collects every design decision in one register, with the alternatives considered.
+@sec-notation lists the notation.
+
+The pseudocode in this document follows the control flow of the implementation and names the
+function that implements each handler. It omits logging, narration, and the bookkeeping that
+routes a message to the correct handler. Where it differs from the source's figures, the source's
+version is quoted beside it.
+
+## Status {.unnumbered}
+
+The document describes the code at commit `37fb106` on the branch `multi-paxos-reconfiguration`,
+which adds membership changes to the replica, together with the repair to the Synod leader
+described in @sec-synod-open-rerun, made on the branch `synod-same-ballot-rerun`. The modules carry the status *implementation*: their
+state is bounded by membership, by a window of slots, or by a configured capacity, and never by the
+number of commands handled (@sec-resources).

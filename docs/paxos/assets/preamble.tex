@@ -1,0 +1,20 @@
+% Latin Modern throughout: the OpenType Computer Modern.
+\usepackage{unicode-math}
+\setmathfont{Latin Modern Math}
+\setmonofont{DejaVu Sans Mono}[Scale=MatchLowercase]
+\usepackage{microtype}
+\usepackage{float}
+\newfloat{algorithmfloat}{tbhp}{loa}[chapter]
+\floatname{algorithmfloat}{Algorithm}
+\newfloat{modulefloat}{tbhp}{lom}[chapter]
+\floatname{modulefloat}{Module}
+\floatstyle{ruled}
+\restylefloat{algorithmfloat}
+\restylefloat{modulefloat}
+\setkomafont{disposition}{\normalfont\bfseries}
+\setkomafont{descriptionlabel}{\normalfont\bfseries}
+\raggedbottom
+% Quarto centres float contents; pseudocode and module boxes read left-aligned, as in the book.
+\usepackage{etoolbox}
+\AtBeginEnvironment{algorithmfloat}{\let\centering\raggedright\raggedright}
+\AtBeginEnvironment{modulefloat}{\let\centering\raggedright\raggedright}

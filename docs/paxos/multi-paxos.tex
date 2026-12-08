@@ -1,0 +1,3847 @@
+% Options for packages loaded elsewhere
+% Options for packages loaded elsewhere
+\PassOptionsToPackage{unicode}{hyperref}
+\PassOptionsToPackage{hyphens}{url}
+%
+\documentclass[
+  a4paper,
+  oneside,
+  11pt,
+  openany]{scrbook}
+\usepackage{xcolor}
+\usepackage[top=30mm,bottom=30mm,left=32mm,right=32mm]{geometry}
+\usepackage{amsmath,amssymb}
+\setcounter{secnumdepth}{2}
+\usepackage{iftex}
+\ifPDFTeX
+  \usepackage[T1]{fontenc}
+  \usepackage[utf8]{inputenc}
+  \usepackage{textcomp} % provide euro and other symbols
+\else % if luatex or xetex
+  \usepackage{unicode-math} % this also loads fontspec
+  \defaultfontfeatures{Scale=MatchLowercase}
+  \defaultfontfeatures[\rmfamily]{Ligatures=TeX,Scale=1}
+\fi
+\usepackage{lmodern}
+\ifPDFTeX\else
+  % xetex/luatex font selection
+\fi
+% Use upquote if available, for straight quotes in verbatim environments
+\IfFileExists{upquote.sty}{\usepackage{upquote}}{}
+\IfFileExists{microtype.sty}{% use microtype if available
+  \usepackage[]{microtype}
+  \UseMicrotypeSet[protrusion]{basicmath} % disable protrusion for tt fonts
+}{}
+\makeatletter
+\@ifundefined{KOMAClassName}{% if non-KOMA class
+  \IfFileExists{parskip.sty}{%
+    \usepackage{parskip}
+  }{% else
+    \setlength{\parindent}{0pt}
+    \setlength{\parskip}{6pt plus 2pt minus 1pt}}
+}{% if KOMA class
+  \KOMAoptions{parskip=half}}
+\makeatother
+% Make \paragraph and \subparagraph free-standing
+\makeatletter
+\ifx\paragraph\undefined\else
+  \let\oldparagraph\paragraph
+  \renewcommand{\paragraph}{
+    \@ifstar
+      \xxxParagraphStar
+      \xxxParagraphNoStar
+  }
+  \newcommand{\xxxParagraphStar}[1]{\oldparagraph*{#1}\mbox{}}
+  \newcommand{\xxxParagraphNoStar}[1]{\oldparagraph{#1}\mbox{}}
+\fi
+\ifx\subparagraph\undefined\else
+  \let\oldsubparagraph\subparagraph
+  \renewcommand{\subparagraph}{
+    \@ifstar
+      \xxxSubParagraphStar
+      \xxxSubParagraphNoStar
+  }
+  \newcommand{\xxxSubParagraphStar}[1]{\oldsubparagraph*{#1}\mbox{}}
+  \newcommand{\xxxSubParagraphNoStar}[1]{\oldsubparagraph{#1}\mbox{}}
+\fi
+\makeatother
+
+
+\usepackage{longtable,booktabs,array}
+\newcounter{none} % for unnumbered tables
+\usepackage{calc} % for calculating minipage widths
+% Correct order of tables after \paragraph or \subparagraph
+\usepackage{etoolbox}
+\makeatletter
+\patchcmd\longtable{\par}{\if@noskipsec\mbox{}\fi\par}{}{}
+\makeatother
+% Allow footnotes in longtable head/foot
+\IfFileExists{footnotehyper.sty}{\usepackage{footnotehyper}}{\usepackage{footnote}}
+\makesavenoteenv{longtable}
+\usepackage{graphicx}
+\makeatletter
+\newsavebox\pandoc@box
+\newcommand*\pandocbounded[1]{% scales image to fit in text height/width
+  \sbox\pandoc@box{#1}%
+  \Gscale@div\@tempa{\textheight}{\dimexpr\ht\pandoc@box+\dp\pandoc@box\relax}%
+  \Gscale@div\@tempb{\linewidth}{\wd\pandoc@box}%
+  \ifdim\@tempb\p@<\@tempa\p@\let\@tempa\@tempb\fi% select the smaller of both
+  \ifdim\@tempa\p@<\p@\scalebox{\@tempa}{\usebox\pandoc@box}%
+  \else\usebox{\pandoc@box}%
+  \fi%
+}
+% Set default figure placement to htbp
+\def\fps@figure{htbp}
+\makeatother
+
+
+% definitions for citeproc citations
+\NewDocumentCommand\citeproctext{}{}
+\NewDocumentCommand\citeproc{mm}{%
+  \begingroup\def\citeproctext{#2}\cite{#1}\endgroup}
+\makeatletter
+ % allow citations to break across lines
+ \let\@cite@ofmt\@firstofone
+ % avoid brackets around text for \cite:
+ \def\@biblabel#1{}
+ \def\@cite#1#2{{#1\if@tempswa , #2\fi}}
+\makeatother
+\newlength{\cslhangindent}
+\setlength{\cslhangindent}{1.5em}
+\newlength{\csllabelwidth}
+\setlength{\csllabelwidth}{3em}
+\newenvironment{CSLReferences}[2] % #1 hanging-indent, #2 entry-spacing
+ {\begin{list}{}{%
+  \setlength{\itemindent}{0pt}
+  \setlength{\leftmargin}{0pt}
+  \setlength{\parsep}{0pt}
+  % turn on hanging indent if param 1 is 1
+  \ifodd #1
+   \setlength{\leftmargin}{\cslhangindent}
+   \setlength{\itemindent}{-1\cslhangindent}
+  \fi
+  % set entry spacing
+  \setlength{\itemsep}{#2\baselineskip}}}
+ {\end{list}}
+\usepackage{calc}
+\newcommand{\CSLBlock}[1]{\hfill\break\parbox[t]{\linewidth}{\strut\ignorespaces#1\strut}}
+\newcommand{\CSLLeftMargin}[1]{\parbox[t]{\csllabelwidth}{\strut#1\strut}}
+\newcommand{\CSLRightInline}[1]{\parbox[t]{\linewidth - \csllabelwidth}{\strut#1\strut}}
+\newcommand{\CSLIndent}[1]{\hspace{\cslhangindent}#1}
+
+
+
+\setlength{\emergencystretch}{3em} % prevent overfull lines
+
+\providecommand{\tightlist}{%
+  \setlength{\itemsep}{0pt}\setlength{\parskip}{0pt}}
+
+
+
+ 
+
+
+% Latin Modern throughout: the OpenType Computer Modern.
+\usepackage{unicode-math}
+\setmathfont{Latin Modern Math}
+\setmonofont{DejaVu Sans Mono}[Scale=MatchLowercase]
+\usepackage{microtype}
+\usepackage{float}
+\newfloat{algorithmfloat}{tbhp}{loa}[chapter]
+\floatname{algorithmfloat}{Algorithm}
+\newfloat{modulefloat}{tbhp}{lom}[chapter]
+\floatname{modulefloat}{Module}
+\floatstyle{ruled}
+\restylefloat{algorithmfloat}
+\restylefloat{modulefloat}
+\setkomafont{disposition}{\normalfont\bfseries}
+\setkomafont{descriptionlabel}{\normalfont\bfseries}
+\raggedbottom
+\makeatletter
+\@ifpackageloaded{float}{}{\usepackage{float}}
+\floatstyle{plain}
+\@ifundefined{c@chapter}{\newfloat{algorithmfloat}{h}{loalg}}{\newfloat{algorithmfloat}{h}{loalg}[chapter]}
+\floatname{algorithmfloat}{Algorithm}
+\floatstyle{plaintop}
+\restylefloat{algorithmfloat}
+\newcommand*\listofalgorithmfloats{\listof{algorithmfloat}{List of Algorithms}}
+\makeatother
+\makeatletter
+\@ifpackageloaded{float}{}{\usepackage{float}}
+\floatstyle{plain}
+\@ifundefined{c@chapter}{\newfloat{modulefloat}{h}{lomod}}{\newfloat{modulefloat}{h}{lomod}[chapter]}
+\floatname{modulefloat}{Module}
+\floatstyle{plaintop}
+\restylefloat{modulefloat}
+\newcommand*\listofmodulefloats{\listof{modulefloat}{List of Modules}}
+\makeatother
+\makeatletter
+\@ifpackageloaded{bookmark}{}{\usepackage{bookmark}}
+\makeatother
+\makeatletter
+\@ifpackageloaded{caption}{}{\usepackage{caption}}
+\AtBeginDocument{%
+\ifdefined\contentsname
+  \renewcommand*\contentsname{Table of contents}
+\else
+  \newcommand\contentsname{Table of contents}
+\fi
+\ifdefined\listfigurename
+  \renewcommand*\listfigurename{List of Figures}
+\else
+  \newcommand\listfigurename{List of Figures}
+\fi
+\ifdefined\listtablename
+  \renewcommand*\listtablename{List of Tables}
+\else
+  \newcommand\listtablename{List of Tables}
+\fi
+\ifdefined\figurename
+  \renewcommand*\figurename{Figure}
+\else
+  \newcommand\figurename{Figure}
+\fi
+\ifdefined\tablename
+  \renewcommand*\tablename{Table}
+\else
+  \newcommand\tablename{Table}
+\fi
+}
+\@ifpackageloaded{float}{}{\usepackage{float}}
+\floatstyle{ruled}
+\@ifundefined{c@chapter}{\newfloat{codelisting}{h}{lop}}{\newfloat{codelisting}{h}{lop}[chapter]}
+\floatname{codelisting}{Listing}
+\newcommand*\listoflistings{\listof{codelisting}{List of Listings}}
+\usepackage{amsthm}
+\theoremstyle{definition}
+\newtheorem{definition}{Definition}[chapter]
+\theoremstyle{plain}
+\newtheorem{corollary}{Corollary}[chapter]
+\theoremstyle{plain}
+\newtheorem{lemma}{Lemma}[chapter]
+\theoremstyle{plain}
+\newtheorem{algorithm}{Algorithm}[chapter]
+\theoremstyle{plain}
+\newtheorem{proposition}{Proposition}[chapter]
+\theoremstyle{plain}
+\newtheorem{theorem}{Theorem}[chapter]
+\theoremstyle{remark}
+\AtBeginDocument{\renewcommand*{\proofname}{Proof}}
+\newtheorem*{remark}{Remark}
+\newtheorem*{solution}{Solution}
+\newtheorem{refremark}{Remark}[chapter]
+\newtheorem{refsolution}{Solution}[chapter]
+\makeatother
+\makeatletter
+\makeatother
+\makeatletter
+\@ifpackageloaded{caption}{}{\usepackage{caption}}
+\@ifpackageloaded{subcaption}{}{\usepackage{subcaption}}
+\makeatother
+\usepackage{bookmark}
+\IfFileExists{xurl.sty}{\usepackage{xurl}}{} % add URL line breaks if available
+\urlstyle{same}
+% fallback for those not using the hyperref driver hyperxmp:
+\makeatletter
+\@ifundefined{xmpquote}{\newcommand{\xmpquote}[1]{#1}}{}
+\makeatother
+\hypersetup{
+  pdftitle={Multi-Paxos in recon},
+  pdfauthor={Chris Dawes},
+  hidelinks,
+  pdfcreator={LaTeX via pandoc}}
+
+
+\title{Multi-Paxos in recon}
+\usepackage{etoolbox}
+\makeatletter
+\providecommand{\subtitle}[1]{% add subtitle to \maketitle
+  \apptocmd{\@title}{\par {\large #1 \par}}{}{}
+}
+\makeatother
+\subtitle{Specification, algorithms and correctness of a reconfigurable,
+fail-recovery replicated state machine}
+\author{Chris Dawes}
+\date{8 December 2026}
+\begin{document}
+\frontmatter
+\maketitle
+
+\renewcommand*\contentsname{Table of contents}
+{
+\setcounter{tocdepth}{1}
+\tableofcontents
+}
+
+\mainmatter
+\bookmarksetup{startatroot}
+
+\chapter*{Preface}\label{preface}
+\addcontentsline{toc}{chapter}{Preface}
+
+\markboth{Preface}{Preface}
+
+This document specifies the Multi-Paxos implementation in the
+\texttt{recon} repository and argues for its correctness. It covers two
+modules of the crate \texttt{recon-protocols}:
+\texttt{multi\_paxos\_synod}, which decides one command per slot, and
+\texttt{multi\_paxos\_replica}, which orders those decisions into a log,
+applies them to a state machine, and changes the membership. Together
+they implement a replicated state machine that tolerates crashes,
+recoveries, lost messages and a bounded class of storage faults, and
+that changes its own membership by commands decided in the log.
+
+\section*{Purpose}\label{purpose}
+\addcontentsline{toc}{section}{Purpose}
+
+\markright{Purpose}
+
+The repository already documents each module beside its code. That
+documentation quotes the pseudocode of the source and states each
+departure from it, so a reader can check the code against the page. It
+does not give a single account of the protocol as built. The departures
+are spread across two files of several thousand lines, each argued
+locally, and the safety argument for the whole never appears in one
+place. This document supplies that account. It states what the protocol
+guarantees, gives the algorithm, proves the safety properties, argues
+the liveness properties under stated assumptions, and records each
+decision that separates the implementation from its source together with
+the reason for it.
+
+\section*{Sources}\label{sources}
+\addcontentsline{toc}{section}{Sources}
+
+\markright{Sources}
+
+The algorithm is that of van Renesse and Altinbuken, \emph{Paxos Made
+Moderately Complex} (\citeproc{ref-vanrenesse2015}{{van Renesse and
+Altinbuken} 2015}), which presents the reconfigurable multi-decree Paxos
+of Lamport (\citeproc{ref-lamport1998}{Lamport 1998},
+\citeproc{ref-lamport2001}{2001}) as a set of processes (replicas,
+leaders, scouts, commanders and acceptors) guided by invariants.
+\textbf{The edition matters.} A Cornell technical report of the same
+title (\citeproc{ref-vanrenesse2011}{{van Renesse} 2011}) predates the
+survey; it numbers its figures differently, its replica has no window,
+and its acceptor differs from the survey's in the one clause on which
+this implementation departs. All figure and section numbers in this
+document refer to the 2015 survey.
+
+The implementation is cross-checked against Liu, Chand and Stoller
+(\citeproc{ref-liu2019}{Liu et al. 2019}), who specify the same
+algorithm in DistAlgo, check its safety in TLA+, and report four
+liveness violations that arise when messages can be lost. Three of those
+four, and a further issue in the acceptor, concern the Synod protocol;
+the fourth concerns the replica. All are addressed here, and each is
+cited where it applies.
+
+The presentation follows Cachin, Guerraoui and Rodrigues
+(\citeproc{ref-cachin2011}{Cachin et al. 2011}). Each abstraction is a
+\emph{module} with an interface of request and indication events and a
+list of properties, and each algorithm is written as a set of event
+handlers. The repository extends that notation with \emph{scopes}
+(\citeproc{ref-recon-scopes}{\emph{Scope-Annotated Modules} 2026}),
+which bound each property to an interval whose end is an observable
+event, and this document uses the extension throughout.
+
+\section*{Reading this document}\label{reading-this-document}
+\addcontentsline{toc}{section}{Reading this document}
+
+\markright{Reading this document}
+
+Part I fixes the system model and describes the architecture: how a
+protocol is structured as an event-driven state machine without input or
+output of its own, how layers compose, and how the Multi-Paxos stack and
+its durable record are assembled. Part II presents the protocol in four
+chapters: the Synod protocol, the replica, durability and recovery, and
+reconfiguration. Each chapter gives the module, the algorithm, the
+correctness argument, and the departures from the source. Part III
+assesses the result: the resources the protocol consumes, and the
+evidence on which its claims rest.
+
+Appendix~\ref{sec-decisions} collects every design decision in one
+register, with the alternatives considered. Appendix~\ref{sec-notation}
+lists the notation.
+
+The pseudocode in this document follows the control flow of the
+implementation and names the function that implements each handler. It
+omits logging, narration, and the bookkeeping that routes a message to
+the correct handler. Where it differs from the source's figures, the
+source's version is quoted beside it.
+
+\section*{Status}\label{status}
+\addcontentsline{toc}{section}{Status}
+
+\markright{Status}
+
+The document describes the code at commit \texttt{37fb106} on the branch
+\texttt{multi-paxos-reconfiguration}, which adds membership changes to
+the replica, together with the repair to the Synod leader described in
+Section~\ref{sec-synod-open-rerun}, made on the branch
+\texttt{synod-same-ballot-rerun}. The modules carry the status
+\emph{implementation}: their state is bounded by membership, by a window
+of slots, or by a configured capacity, and never by the number of
+commands handled (Chapter~\ref{sec-resources}).
+
+\part{Foundations}
+
+\chapter{System model}\label{sec-model}
+
+This chapter fixes the assumptions under which the protocol's properties
+hold. It follows the model of Cachin, Guerraoui and Rodrigues
+(\citeproc{ref-cachin2011}{Cachin et al. 2011}, ch.~2) where that model
+applies, and states each point at which this implementation's
+environment differs.
+
+\section{Processes and configurations}\label{sec-processes}
+
+The system consists of a finite set \(\Pi\) of processes, each named by
+an identifier drawn from a totally ordered set. Processes communicate
+only by exchanging messages. A \emph{configuration} is a pair
+\(C = (e, M)\) of an \emph{epoch} \(e \in \mathbb{N}\) and a non-empty
+set of \emph{members} \(M \subseteq \Pi\). Epochs order configurations:
+the initial configuration has epoch \(0\), and each reconfiguration
+produces the next epoch.
+
+Every member of a configuration plays three roles at once: replica,
+leader and acceptor. The survey separates these roles and notes in §4.4
+that a deployment colocates them; this implementation adopts the
+colocated form throughout. A configuration with \(|M| = 2f + 1\) members
+tolerates \(f\) faulty members. A \emph{majority} of \(C\) is any subset
+of \(M\) with more than \(|M|/2\) elements. Any two majorities of one
+configuration intersect. Majorities of two different configurations need
+not intersect, and the protocol never relies on their doing so
+(Chapter~\ref{sec-reconfiguration}).
+
+\section{Failures and recovery}\label{sec-failures}
+
+A process may \emph{crash}, losing all volatile state, and may later
+\emph{recover}, starting again from what it wrote to stable storage. The
+interval between a start and the next crash is an \emph{incarnation}.
+This is the crash-recovery model of Cachin, Guerraoui and Rodrigues
+(\citeproc{ref-cachin2011}{Cachin et al. 2011}, ch.~2), with one
+refinement taken from §4.3 of the survey:
+
+\begin{quote}
+A process that suffers from a power failure but can recover from disk is
+not theoretically considered crashed; it is simply slow for a while.
+Only a process that suffers a permanent disk failure would be considered
+crashed.
+\end{quote}
+
+We adopt this classification and make it precise. A storage system
+\emph{acknowledges} a write when the call that issues it returns.
+
+\begin{definition}[Correct
+process]\protect\hypertarget{def-correct}{}\label{def-correct}
+
+A process is \emph{correct} in an execution if it eventually stops
+crashing and, on every recovery, its stable storage holds every write
+that storage acknowledged before the crash. A process that crashes and
+never recovers is \emph{faulty}. A process that recovers without an
+acknowledged write has \emph{lost storage}, and is treated as faulty
+from that recovery onwards.
+
+\end{definition}
+
+The protocol does not assume that lost storage is impossible. Disk
+firmware is known to acknowledge writes it has not persisted
+(\citeproc{ref-alagappan2018}{Alagappan et al. 2018}), so the protocol
+detects lost storage wherever another process witnessed the lost write,
+and the process that lost it then stops (Chapter~\ref{sec-durability}).
+What a process does after losing storage is therefore outside the
+properties stated in this document, except for the property that it is
+detected when a witness exists.
+
+\section{Stable storage}\label{sec-storage}
+
+Each process has one \emph{store}, accessed synchronously. A store holds
+two things:
+
+\begin{itemize}
+\tightlist
+\item
+  a \emph{record}: one value that each write replaces in full, and
+\item
+  a \emph{sequence}: entries that each write appends.
+\end{itemize}
+
+A store offers three operations. \(\mathit{write}(r)\) replaces the
+record; \(\mathit{append}(x)\) adds an entry; and
+\(\mathit{compact}(r, \mathit{keep})\) replaces the record and
+\emph{retires} every entry that does not satisfy the predicate
+\(\mathit{keep}\). The store counts the writes and appends it has
+acknowledged, and a process can read that count. Compactions do not
+contribute to the count.
+
+Every handler in this implementation obeys one discipline, which the
+repository calls \emph{durable-before-visible}: a write that a message
+or indication reveals precedes, in the text of the handler, the effect
+that reveals it. A process therefore never makes a promise it has no
+record of, independently of how the runtime buffers effects.
+
+\subsection{Defensive compaction}\label{sec-defensive-compaction}
+
+A compaction retires entries; it does not delete them. The runtime
+removes retired entries only after a configured delay,
+\(\delta_{\mathit{collect}}\), has elapsed. The reason is the same
+firmware behaviour that motivates storage-loss detection. A device may
+persist the deletion of old entries while losing the record that made
+the deletion safe. If the deletion happened in the same step as the
+compaction, a crash in that interval would leave the process in a state
+it never held: the new entries gone and the old record restored, or the
+reverse. Deferring the deletion turns the loss of a compaction into a
+return to the state before it.
+
+This model admits one storage fault short of lost storage, which we name
+explicitly.
+
+\begin{definition}[Lost
+compaction]\protect\hypertarget{def-lost-compaction}{}\label{def-lost-compaction}
+
+A compaction is \emph{lost} if a recovery within
+\(\delta_{\mathit{collect}}\) of the compaction finds the record and the
+sequence as they stood immediately before it.
+
+\end{definition}
+
+Because a lost compaction returns the process to a state it held, the
+protocol need only ensure that every such earlier state is one from
+which it recovers correctly. This yields the rule that governs every
+compaction in the implementation:
+
+\begin{quote}
+A compaction holds only what is safe to lose.
+\end{quote}
+
+A promise, an accepted value, a peer's storage count and an installed
+snapshot are therefore writes, counted and acknowledged. A collection
+watermark, a snapshot the process took of its own state, and the
+retirement of a configuration are compactions.
+
+\section{Links and sessions}\label{sec-links}
+
+The book builds its abstractions over \emph{fair-loss} links, which may
+drop any message, and recovers reliability by retransmission
+(\citeproc{ref-cachin2011}{Cachin et al. 2011}, ch.~2). This
+implementation runs over a \emph{session link}, which models a
+connection-oriented transport such as TCP or QUIC.
+
+\begin{modulefloat}
+
+\caption{\label{mod-session-link}Interface and properties of the session
+link}
+
+\centering{
+
+\textbf{Module:}\\
+\textbf{Name:} SessionLink, \textbf{instance} \emph{sl}.\\
+\textbf{Request:}
+\(\langle \mathit{sl}, \textit{Send} \mid q, m \rangle\): requests to
+send message \(m\) to process \(q\).\\
+\textbf{Indication:}
+\(\langle \mathit{sl}, \textit{Deliver} \mid p, m \rangle\): delivers
+message \(m\) sent by process \(p\).\\
+\textbf{Indication:}
+\(\langle \mathit{sl}, \textit{SessionEnded} \mid q, k \rangle\): the
+session with \(q\) ended at epoch \(k\).\\
+\textbf{Indication:}
+\(\langle \mathit{sl}, \textit{SessionEstablished} \mid q, k \rangle\):
+a new session with \(q\) began at epoch \(k\).\\
+\textbf{Properties:}\\
+SL1 {[}\emph{session}(\(q\)){]} (\emph{Reliable ordered delivery}):
+while a session with \(q\) holds, every message sent to \(q\) is
+delivered, in order, exactly once.\\
+SL2 {[}\emph{always}{]} (\emph{No creation}): a message is delivered
+only if it was previously sent.
+
+}
+
+\end{modulefloat}%
+
+A session link may lose messages only at the end of a session, and it
+reports that end. A layer above therefore knows \emph{when} loss may
+have occurred, which a fair-loss link never tells it. This difference is
+the basis of the retransmission design in
+Section~\ref{sec-synod-retransmission}: the protocol resends on the
+establishment of a session rather than on a timer.
+
+\section{Timing and leader election}\label{sec-timing}
+
+Safety holds in an asynchronous system: no property in this document
+that is tagged \emph{always} depends on timing. Consensus is impossible
+to solve deterministically in an asynchronous system with even one crash
+(\citeproc{ref-fischer1985}{Fischer et al. 1985}), so liveness requires
+an assumption, and the protocol takes the weakest one known to suffice
+for consensus: an eventual leader detector \(\Omega\)
+(\citeproc{ref-chandra1996}{Chandra et al. 1996};
+\citeproc{ref-cachin2011}{Cachin et al. 2011}, ch.~2).
+
+\begin{modulefloat}
+
+\caption{\label{mod-omega}Interface and properties of the eventual
+leader detector}
+
+\centering{
+
+\textbf{Module:}\\
+\textbf{Name:} EventualLeaderDetector, \textbf{instance} \(\Omega\).\\
+\textbf{Indication:} \(\langle \Omega, \textit{Trust} \mid p \rangle\):
+indicates that process \(p\) is trusted to be leader.\\
+\textbf{Properties:}\\
+ELD1 (\emph{Eventual accuracy}): there is a time after which every
+correct process trusts some correct process.\\
+ELD2 (\emph{Eventual agreement}): there is a time after which no two
+correct processes trust different correct processes.
+
+}
+
+\end{modulefloat}%
+
+The implementation of \(\Omega\) exchanges heartbeats and suspects a
+peer after a timeout \(\delta_{\mathit{detect}}\). Its properties hold
+in executions that are eventually synchronous, with
+\(\delta_{\mathit{detect}}\) exceeding the eventual bound on message
+delay by a margin; the repository states the full chain of conditions in
+(\citeproc{ref-recon-conditional}{\emph{Guarantees Are Conditional}
+2026}). We write ``once \(\Omega\) settles'' for the suffix of an
+execution in which ELD1 and ELD2 hold and the trusted leader no longer
+changes.
+
+\section{Scopes}\label{sec-scopes}
+
+Cachin, Guerraoui and Rodrigues state each property of a module over the
+whole of an execution. The repository extends the notation so that a
+property may hold over each interval of a \emph{scope} instead
+(\citeproc{ref-recon-scopes}{\emph{Scope-Annotated Modules} 2026}). A
+scope partitions an execution into intervals whose boundaries are events
+on the module's interface. A property tagged \(P[S]\) holds of every
+interval of \(S\); a property tagged \emph{always} is a property in the
+book's sense, and the extension is conservative over the book.
+
+Six scopes appear in this document:
+
+{\def\LTcaptype{none} % do not increment counter
+\begin{longtable}[]{@{}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.3333}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.3333}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.3333}}@{}}
+\toprule\noalign{}
+\begin{minipage}[b]{\linewidth}\raggedright
+Scope
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+An interval ends when
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Observed by
+\end{minipage} \\
+\midrule\noalign{}
+\endhead
+\bottomrule\noalign{}
+\endlastfoot
+\emph{always} & never & none needed \\
+\emph{session}(\(q\)) & the transport session with \(q\) ends & the
+session link \\
+\emph{incarnation} & the process crashes & the recovering process, in
+its recovery handler \\
+\emph{storage}(\(p\)) & a witness observes that \(p\) lost an
+acknowledged write & \(p\) and the witness
+(Chapter~\ref{sec-durability}) \\
+\emph{membership} & the process leaves every configuration it serves &
+the replica (Chapter~\ref{sec-reconfiguration}) \\
+\emph{retention} & a command recurs more than \(\mathit{RETAIN}\) slots
+after it was first decided & not observed; the scope is stated, not
+detected (Section~\ref{sec-replica-duplicates}) \\
+\end{longtable}
+}
+
+The rule that governs every layer is that a layer either \emph{bridges}
+the end of a scope, because some redundancy it holds outlives the scope,
+or \emph{propagates} it as an indication of its own. A layer that
+absorbs the end of a scope without doing either hides a lost guarantee
+from the layer above. The first attempt at this project made exactly
+that error (\citeproc{ref-recon-postmortem}{\emph{Post-Mortem of the
+First Attempt} 2026}).
+
+\section{Commands, slots and ballots}\label{sec-notation-basic}
+
+A \emph{command} is a triple
+\(c = \langle \kappa, \mathit{cid}, \mathit{op} \rangle\) of the process
+\(\kappa\) that submitted it, a request identifier \(\mathit{cid}\)
+unique to \(\kappa\), and an operation. An operation is an application
+operation, a reconfiguration naming a new member set, or a no-op.
+Commands are compared as whole values, so two submissions of the same
+operation are distinct commands.
+
+A \emph{slot} is a positive integer; the replicated log assigns one
+command to each slot. A \emph{ballot} is a pair \(b = (r, \lambda)\) of
+a round \(r \in \mathbb{N}\) and a leader \(\lambda \in \Pi\), ordered
+lexicographically. Ballots are therefore totally ordered, and every
+ballot belongs to exactly one leader. Because rounds are natural numbers
+and \(\Pi\) is finite, the order is a well-order, which the induction in
+Section~\ref{sec-synod-safety} requires. A \emph{pvalue} is a triple
+\(\langle b, s, c \rangle\) of a ballot, a slot and a command.
+
+\chapter{Architecture}\label{sec-architecture}
+
+This chapter describes how the protocol is built: the form every
+protocol in the repository takes, the rules by which layers compose, and
+the particular stack, durable record and wire format that make up
+Multi-Paxos. The correctness arguments of Part II refer to the structure
+described here.
+
+\section{Protocols as event-driven state machines}\label{sec-sans-io}
+
+Every protocol in the repository implements one trait,
+\texttt{Protocol}, in the crate \texttt{recon-core}. A protocol is a
+synchronous state machine. It consumes events and emits effects, and it
+performs no input or output of its own: it never reads a clock, never
+draws ambient randomness, never opens a socket and never waits.
+
+The events are those of Cachin, Guerraoui and Rodrigues, with recovery
+made explicit:
+
+{\def\LTcaptype{none} % do not increment counter
+\begin{longtable}[]{@{}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.3333}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.3333}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.3333}}@{}}
+\toprule\noalign{}
+\begin{minipage}[b]{\linewidth}\raggedright
+Event
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Handler
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Corresponds to
+\end{minipage} \\
+\midrule\noalign{}
+\endhead
+\bottomrule\noalign{}
+\endlastfoot
+a request from the layer above & \texttt{on\_cmd} & \textbf{upon event}
+\(\langle \textit{Request} \rangle\) \\
+a message from a peer & \texttt{on\_msg} & \textbf{upon event}
+\(\langle \textit{Deliver} \rangle\) from a link \\
+a timer expiring & \texttt{on\_timer} & \textbf{upon event}
+\(\langle \textit{Timeout} \rangle\) \\
+a scope boundary & \texttt{on\_scope\_event} & an indication from the
+layer below \\
+first start & \texttt{on\_init} & \textbf{upon event}
+\(\langle \textit{Init} \rangle\) \\
+start after a crash & \texttt{on\_recovery} & \textbf{upon event}
+\(\langle \textit{Recovery} \rangle\) \\
+\end{longtable}
+}
+
+A handler acts on the world only through a context value, \texttt{Cx},
+which offers five effects: send a message to a peer, indicate to the
+layer above, set a timer, write to the store, and read the current time
+or a seeded random number generator. A runtime that supplies these
+effects decides what they mean. The deterministic simulator in
+\texttt{recon-sim} supplies a virtual clock, a seeded generator and a
+simulated network; a deployment would supply a real clock and a
+transport.
+
+Two consequences follow, and the design depends on both. First, an
+execution is a function of its initial state and the sequence of events
+delivered to it, so the simulator reproduces any execution from a seed.
+Second, the protocol's code contains no interleaving: a handler runs to
+completion, and its effects are emitted in the order its text gives
+them. The durable-before-visible discipline of Section~\ref{sec-storage}
+is therefore a property of each handler's text, which a reader can
+check.
+
+The repository adopted this structure, known as \emph{sans-IO}, after a
+first attempt that bound its algorithms to an asynchronous runtime and
+never reached the algorithms at all
+(\citeproc{ref-recon-postmortem}{\emph{Post-Mortem of the First Attempt}
+2026}).
+
+\section{Composition}\label{sec-composition}
+
+A layer that uses another holds it as a typed field: a \emph{child}. The
+parent hands requests to the child, the child's effects pass back
+through the parent, and the parent wraps the child's messages inside its
+own. There is no registry of layers and no lookup by name, so a stack
+wired incorrectly does not compile.
+
+A parent chooses one of two forms, according to whether it transforms
+its child's indications or passes them on. A forwarding parent uses
+\texttt{Cx::with\_child}, and the child's indications reach the layer
+above unchanged. A transforming parent holds a
+\texttt{Child\textless{}P\textgreater{}} and calls \texttt{run}, which
+returns the child's indications to the parent for handling. Both replica
+and Synod are transforming parents.
+
+Timers do not participate in wrapping. A timer is an opaque handle
+issued by the runtime, and its expiry is offered to every layer; a layer
+that set a timer compares the handle before acting. This keeps a layer
+that sets no timer free of any declaration about timers, at the cost of
+a comparison that the type system does not enforce.
+
+Storage composes through \emph{slots}. A parent that keeps durable state
+and composes a child that also keeps durable state names, by a
+\texttt{Slot}, the part of its own record in which the child's record
+lives. The child's write then becomes a read-modify-write of the
+parent's whole record: one write, not two. Two writes have an interval
+between them in which a crash may land; one write does not.
+
+\section{The Multi-Paxos stack}\label{sec-stack}
+
+Figure~\ref{fig-stack} shows the layers of one process. The application
+supplies a state machine \texttt{M}, and sees the replica through a
+port, \texttt{ReplicatedStateMachine}, which names requests to append a
+command, to reconfigure and to read, and the indications that report
+ordered commands and membership changes.
+
+\begin{figure}
+
+\centering{
+
+\includegraphics[width=6.2in,height=3.5in]{architecture_files/figure-latex/dot-figure-1.png}
+
+}
+
+\caption{\label{fig-stack}The layers of one process. Solid arrows carry
+requests downwards and indications upwards; dashed arrows carry messages
+to peers; the dotted line is the replica's ownership of the store. Each
+configuration the process serves has its own Synod instance, with its
+own leader detector Ω and session link. The tomb link answers processes
+that still speak a retired configuration.}
+
+\end{figure}%
+
+The replica implements Figure 1 of the survey. It assigns commands to
+slots, applies decided commands in slot order, and keeps the
+\emph{schedule}: the list of configurations still in use, each with the
+first slot it owns. For each configuration of which the process is a
+member and which it still needs, the replica holds one Synod instance as
+a child, in a map keyed by epoch.
+
+A Synod instance implements Figures 4, 6 and 7 of the survey for one
+fixed set of acceptors. Under the colocation of §4.4, one protocol holds
+both the acceptor and the leader; the scout and the commanders are
+fields of the leader rather than separate processes
+(Section~\ref{sec-synod-structure}). Each instance composes its own
+eventual leader detector and its own session link, so ballots, the
+collection watermark, the recovery handshake and the choice of leader
+are all per configuration.
+
+The replica also holds one session link of its own, the \emph{tomb
+link}. It exists only to answer a process that still speaks a
+configuration this process has retired, and
+Section~\ref{sec-reconfig-retired} explains why that is needed.
+
+\subsection{Why the roles are colocated}\label{sec-why-colocated}
+
+The survey presents five kinds of process. A deployment colocates them,
+as §4.4 says, and so does this implementation. Composing the acceptor
+and leader as separate child protocols would add two wrapping functions
+and a division of messages that carries no information, since both roles
+send and receive on the same link and neither has a vocabulary the other
+lacks. Colocation does have a cost, which
+Section~\ref{sec-synod-colocation} states: a replica sends a proposal to
+its local leader only, and the delivery of that proposal then depends on
+the leader detector.
+
+\section{The durable record}\label{sec-record}
+
+Each process has one store, and the replica owns it.
+Figure~\ref{fig-record} shows its layout. The record holds the replica's
+own durable state (its incarnation, its latest snapshot and the epoch
+below which it has retired every configuration) together with one part
+per live Synod instance, keyed by epoch. The sequence holds two kinds of
+entry, interleaved in the order they were written: the commands the
+replica has applied, and each instance's accepted pvalues, tagged with
+the instance's epoch.
+
+\begin{figure}
+
+\centering{
+
+\includegraphics[width=6.2in,height=3.5in]{architecture_files/figure-latex/dot-figure-2.png}
+
+}
+
+\caption{\label{fig-record}The layout of one process's store. A Synod
+instance reads and writes only its own part, through a keyed slot; its
+write is a single write of the whole record.}
+
+\end{figure}%
+
+Two composition primitives produce this layout. A \texttt{KeyedSlot}
+maps an epoch to the instance's part of the record, and a
+\texttt{KeyedSeqSlot} maps an epoch to the entries tagged with it, so
+that each instance reads back only its own accepts. When an instance
+compacts, the compaction keeps every entry that is not its own. The
+replica's applied entries are therefore never retired by an instance,
+and an instance cannot retire another instance's accepts.
+
+A single record has a further benefit. The order in which an applied
+entry and an accept were written is the store's order, not one
+reconstructed at recovery, and no crash can separate a parent's write
+from its child's.
+
+\section{The wire}\label{sec-wire}
+
+Messages nest, and are encoded once at the transport boundary. A message
+on the wire has the form
+
+\[
+\mathit{Tagged}\{\, e,\ \mathit{Wire}::\{\textit{Detector}(h) \mid \textit{Synod}(m)\} \,\}
+\]
+
+where \(e\) is the epoch of the instance that sent it, \(h\) is a
+heartbeat of that instance's leader detector, and \(m\) is a Synod
+message. Table~\ref{tbl-synod-messages} lists the Synod messages. The
+epoch is the one field the replica adds, because the instance is the one
+piece of per-hop state the replica introduces. A process that receives a
+message for an epoch it has no instance for drops it and records a note;
+Section~\ref{sec-reconfig-unknown} explains why dropping is safe.
+
+\begin{longtable}[]{@{}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.3333}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.3333}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.3333}}@{}}
+\caption{Synod messages. The field \(w\) is the sender's count of
+acknowledged writes.}\label{tbl-synod-messages}\tabularnewline
+\toprule\noalign{}
+\begin{minipage}[b]{\linewidth}\raggedright
+Message
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+From
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Meaning
+\end{minipage} \\
+\midrule\noalign{}
+\endfirsthead
+\toprule\noalign{}
+\begin{minipage}[b]{\linewidth}\raggedright
+Message
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+From
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Meaning
+\end{minipage} \\
+\midrule\noalign{}
+\endhead
+\bottomrule\noalign{}
+\endlastfoot
+\(\textit{P1a}(b, w)\) & leader & phase one request under ballot
+\(b\) \\
+\(\textit{P1b}(b, \mathit{accepted}, \mathit{collected}, w)\) & acceptor
+& promise, with accepted pvalues and watermark \\
+\(\textit{P2a}(\langle b, s, c\rangle)\) & leader & phase two request \\
+\(\textit{P2b}(b, s, w)\) & acceptor & answer to phase two, naming its
+slot \\
+\(\textit{Decision}(s, c)\) & leader or replica & command \(c\) is
+chosen for slot \(s\) \\
+\(\textit{Propose}(s, c)\) & replica, forwarded by leader & a proposal
+for slot \(s\) \\
+\(\textit{Applied}(s, w)\) & replica & the sender has applied every slot
+below \(s\) \\
+\(\textit{CatchUp}(s)\) & replica & asks for decisions from slot
+\(s\) \\
+\(\textit{Hello}(w)\), \(\textit{HelloAck}(w)\) & recovering process,
+peer & the storage handshake of Chapter~\ref{sec-durability} \\
+\(\textit{Cargo}(x)\) & replica & a snapshot, carried opaquely \\
+\end{longtable}
+
+\section{The simulator}\label{sec-simulator}
+
+The repository treats the deterministic simulator as its standard of
+evidence, and Chapter~\ref{sec-evidence} describes it in detail. In
+outline, the simulator runs every process of a system in one address
+space, under a virtual clock and a seeded random number generator. It
+models the network as a priority queue of scheduled deliveries, with
+knobs for latency, loss, duplication, reordering, partition and session
+breaks; it models crash, recovery and suspension; and it models storage
+faults, including a crash in the middle of a write, the loss of a
+compaction, and the loss of all storage. Every run is reproducible from
+its seed, and every property in this document has at least one test in
+which the simulator drives the fault that threatens it.
+
+\part{The protocol}
+
+\chapter{The Synod protocol}\label{sec-synod}
+
+The Synod protocol decides, for each slot, one command among those
+proposed for it. It is the consensus core of Multi-Paxos: Figures 4, 6
+and 7 of the survey, with the reductions of §4.1 and §4.2 applied and
+the liveness repairs of Liu, Chand and Stoller
+(\citeproc{ref-liu2019}{Liu et al. 2019}). This chapter treats one
+\emph{instance}, which runs over a fixed set of acceptors \(A\).
+Chapter~\ref{sec-reconfiguration} explains how the replica runs one
+instance per configuration. Chapter~\ref{sec-durability} adds the
+storage handshake.
+
+\section{Specification}\label{sec-synod-spec}
+
+\begin{modulefloat}
+
+\caption{\label{mod-synod}Interface and properties of the Synod
+protocol}
+
+\centering{
+
+\textbf{Module:}\\
+\textbf{Name:} MultiPaxosSynod, \textbf{instance} \emph{sy}, over
+acceptors \(A\).\\
+\textbf{Request:}
+\(\langle \mathit{sy}, \textit{Propose} \mid s, c \rangle\): proposes
+command \(c\) for slot \(s\).\\
+\textbf{Request:}
+\(\langle \mathit{sy}, \textit{Applied} \mid s \rangle\): reports that
+the replica above has applied every slot below \(s\).\\
+\textbf{Request:}
+\(\langle \mathit{sy}, \textit{CatchUp} \mid s \rangle\): asks a peer
+that has applied further for the decisions from slot \(s\).\\
+\textbf{Request:}
+\(\langle \mathit{sy}, \textit{Teach} \mid q, s, c \rangle\): tells
+process \(q\) that \(c\) was decided for slot \(s\).\\
+\textbf{Indication:}
+\(\langle \mathit{sy}, \textit{Decision} \mid s, c \rangle\): command
+\(c\) is decided for slot \(s\).\\
+\textbf{Indication:}
+\(\langle \mathit{sy}, \textit{Collected} \mid s \rangle\): slot \(s\)
+lies below the collection watermark; no decision will be indicated for
+it here.\\
+\textbf{Indication:}
+\(\langle \mathit{sy}, \textit{CatchUpWanted} \mid q, s \rangle\):
+process \(q\) asks for the decisions from slot \(s\).\\
+\textbf{Properties:}\\
+S1 {[}\emph{always}{]} (\emph{Agreement}): if
+\(\langle \textit{Decision} \mid s, c \rangle\) and
+\(\langle \textit{Decision} \mid s, c' \rangle\) are indicated, at the
+same process or at two processes, then \(c = c'\).\\
+S2 {[}\emph{always}{]} (\emph{Validity}): if
+\(\langle \textit{Decision} \mid s, c \rangle\) is indicated, then some
+process requested \(\langle \textit{Propose} \mid s, c \rangle\).\\
+S3 {[}\emph{Ω settles}{]} (\emph{Progress}): if a correct process
+requests \(\langle \textit{Propose} \mid s, c \rangle\) and repeats the
+request for slot \(s\) whenever an interval
+\(\delta_{\mathit{repropose}}\) passes without an indication for \(s\),
+then it eventually indicates
+\(\langle \textit{Decision} \mid s, c' \rangle\) for some \(c'\), or
+\(\langle \textit{Collected} \mid s \rangle\).\\
+S4 {[}\emph{always}{]} (\emph{Collection}):
+\(\langle \textit{Collected} \mid s \rangle\) is indicated only if at
+least \(\lfloor |A|/2 \rfloor + 1\) members of \(A\) have reported
+applying every slot up to and including \(s\).
+
+}
+
+\end{modulefloat}%
+
+S1 and S2 hold in every execution in which no process loses storage
+(Definition~\ref{def-correct}), whatever the schedule of messages,
+crashes and recoveries. S3 holds once \(\Omega\) settles on a correct
+leader, provided a majority of \(A\) is correct and the sessions between
+that leader and the majority eventually stay established. It depends on
+the requester repeating its proposal; Chapter~\ref{sec-replica} shows
+that the replica does. S4 is the condition that makes it safe to forget
+a slot: enough replicas hold its decision that a replica which missed it
+can learn it from them.
+
+The survey is explicit that the Synod protocol alone guarantees no
+progress. Its §3 observes that two leaders can preempt one another
+indefinitely ``even in the absence of any failure whatsoever''. S3
+therefore carries an assumption, and the assumption is \(\Omega\).
+
+The module also carries the indications of the session link beneath it,
+\(\textit{SessionEnded}\) and \(\textit{SessionEstablished}\),
+unchanged: the Synod protocol acts on them but does not bridge them, so
+it propagates them.
+
+\section{Structure}\label{sec-synod-structure}
+
+One protocol per process holds both the acceptor of Figure 4 and the
+leader of Figure 7. Scouts and commanders (Figure 6) are not separate
+processes. A scout is a field of the leader holding a \texttt{waitfor}
+set and the pvalues collected so far; a commander is an entry in a map
+from slot to its \texttt{waitfor} set, ballot and command. The survey
+models them as threads because a thread is the cheapest way to say
+``wait for a majority'' in the language of its pseudocode. Here they
+have no vocabulary of their own, so they are the leader's own
+bookkeeping.
+
+Two of the survey's constraints on their number become properties of the
+types. At most one scout exists, and only for the leader's own ballot:
+the field is an \texttt{Option}. At most one commander exists per slot:
+the map is keyed by slot and cleared whenever the leader's ballot
+changes.
+
+Folding the threads into fields has two consequences for the messages,
+and both are departures. First, a reply can no longer be routed by the
+identity of the thread that sent the request, so a \(\textit{P2b}\)
+names its slot. Second, a late reply to an attempt that has exited can
+reach the current attempt; Section~\ref{sec-synod-stale} shows that the
+figure's classification of such a reply is then wrong, and gives the
+classification used instead.
+
+\section{Algorithm}\label{sec-synod-algorithm}
+
+Algorithm~\ref{alg-acceptor} gives the acceptor. It differs from Figure
+4 in one clause, the condition under which it accepts, and
+Section~\ref{sec-synod-accept-geq} gives the reason. Every write
+precedes the message that reveals it.
+
+\begin{algorithmfloat}
+
+\caption{\label{alg-acceptor}The acceptor}
+
+\centering{
+
+\textbf{Implements:} MultiPaxosSynod, acceptor role (\texttt{on\_p1a},
+\texttt{on\_p2a}).\\
+\textbf{State:} \(\mathit{ballot\_num} := \bot\);
+\(\mathit{accepted} := \emptyset\), a map from slot to \((b, c)\);
+\(\mathit{collected} := 0\).\\
+\strut \\
+\textbf{upon event} \(\langle \textit{P1a} \mid b \rangle\)
+\textbf{from} \(\lambda\) \textbf{do}\\
+\strut ~~~~\textbf{if} \(b > \mathit{ballot\_num}\) \textbf{then}\\
+\strut ~~~~~~~~\(\mathit{ballot\_num} := b\); \emph{write} record\\
+\strut ~~~~\textbf{send}
+\(\langle \textit{P1b} \mid \mathit{ballot\_num}, \{\langle b', s, c\rangle : \mathit{accepted}[s] = (b', c)\}, \mathit{collected} \rangle\)
+\textbf{to} \(\lambda\)\\
+\strut \\
+\textbf{upon event}
+\(\langle \textit{P2a} \mid \langle b, s, c \rangle \rangle\)
+\textbf{from} \(\lambda\) \textbf{do}\\
+\strut ~~~~\textbf{if} \(b \geq \mathit{ballot\_num}\) \textbf{then}\\
+\strut ~~~~~~~~\(\mathit{ballot\_num} := b\);
+\(\mathit{accepted}[s] := (b, c)\); \emph{append}
+\(\langle b, s, c \rangle\)\\
+\strut ~~~~\textbf{send}
+\(\langle \textit{P2b} \mid \mathit{ballot\_num}, s \rangle\)
+\textbf{to} \(\lambda\)
+
+}
+
+\end{algorithmfloat}%
+
+The acceptor keeps one pvalue per slot, the one it accepted most
+recently (§4.1). It needs no comparison before overwriting, because its
+promise already orders its accepts: the stored ballot became
+\(\mathit{ballot\_num}\) when it was stored, \(\mathit{ballot\_num}\)
+never decreases, and the guard admits nothing below it. The comparison
+that matters is the leader's, when a scout combines the answers of
+several acceptors.
+
+Algorithm~\ref{alg-leader-phase1} gives the leader's first phase. A
+leader starts a scout when \(\Omega\) trusts it and it is neither active
+nor already running a scout. Before the first \(\textit{P1a}\) under a
+new round, it writes the round, so that a leader that recovers never
+reuses a ballot.
+
+\begin{algorithmfloat}
+
+\caption{\label{alg-leader-phase1}The leader, phase one}
+
+\centering{
+
+\textbf{Implements:} MultiPaxosSynod, leader role, phase one
+(\texttt{maybe\_scout}, \texttt{start\_scout}, \texttt{on\_p1b},
+\texttt{adopted}, \texttt{preempted}).\\
+\textbf{State:} \(\mathit{leader\_ballot} := (0, \mathit{self})\);
+\(\mathit{active} := \mathit{false}\);
+\(\mathit{proposals} := \emptyset\);
+\(\mathit{commanded} := \emptyset\); \(\mathit{scout} := \bot\);
+\(\mathit{trusted} := \bot\).\\
+\strut \\
+\textbf{upon event} \(\langle \Omega, \textit{Trust} \mid p \rangle\)
+\textbf{do}\\
+\strut ~~~~\(\mathit{trusted} := p\); \textbf{if}
+\(p = \mathit{self} \wedge \neg\mathit{active} \wedge \mathit{scout} = \bot\)
+\textbf{then} \emph{start-scout}(\(\mathit{leader\_ballot}\))\\
+\strut \\
+\textbf{procedure} \emph{start-scout}(\(b\)) \textbf{is}\\
+\strut ~~~~\textbf{if} \(b.\mathit{round}\) exceeds the round on record
+\textbf{then} \emph{write} the round\\
+\strut ~~~~\(\mathit{scout} := (b, \mathit{waitfor} := A, \mathit{pvals} := \emptyset, \mathit{collected} := 0)\)\\
+\strut ~~~~\textbf{for all} \(\alpha \in A\) \textbf{do send}
+\(\langle \textit{P1a} \mid b \rangle\) \textbf{to} \(\alpha\)\\
+\strut \\
+\textbf{upon event} \(\langle \textit{P1b} \mid b', r, w \rangle\)
+\textbf{from} \(\alpha\) \textbf{such that} \(\mathit{scout} \neq \bot\)
+\textbf{do}\\
+\strut ~~~~\textbf{if} \(b' < \mathit{scout}.b\) \textbf{then return} ▷
+\emph{a reply to an attempt that has exited}\\
+\strut ~~~~\textbf{if} \(b' > \mathit{scout}.b\) \textbf{then}
+\(\mathit{scout} := \bot\); \emph{preempted}(\(b'\)); \textbf{return}\\
+\strut ~~~~\textbf{for all} \(\langle b'', s, c \rangle \in r\)
+\textbf{do} \emph{keep-max}(\(\mathit{scout.pvals}, s, b'', c\))\\
+\strut ~~~~\(\mathit{scout.collected} := \max(\mathit{scout.collected}, w)\);
+\(\mathit{scout.waitfor} := \mathit{scout.waitfor} \setminus \{\alpha\}\)\\
+\strut ~~~~\textbf{if} \(|\mathit{scout.waitfor}| < |A|/2\)
+\textbf{then} \emph{adopted}(\(\mathit{scout}\));
+\(\mathit{scout} := \bot\)\\
+\strut \\
+\textbf{procedure} \emph{adopted}(\(b, \mathit{pvals}, w\))
+\textbf{is}\\
+\strut ~~~~\textbf{if} \(b \neq \mathit{leader\_ballot}\) \textbf{then
+return}\\
+\strut ~~~~\(\mathit{proposals} := (\mathit{proposals} \lhd \mathit{pmax}(\mathit{pvals})) \lhd \mathit{commanded}\);
+\(\mathit{active} := \mathit{true}\) ▷ \emph{what this ballot commanded
+wins}\\
+\strut ~~~~remove from \(\mathit{proposals}\) and \(\mathit{commanded}\)
+every slot below \(w\); \textbf{if} \(w > \mathit{collected}\)
+\textbf{then} \(\mathit{collected} := w\); \emph{write} record\\
+\strut ~~~~\textbf{for all}
+\(\langle s, c \rangle \in \mathit{proposals}\) \textbf{do}
+\emph{start-commander}(\(s, c\))\\
+\strut \\
+\textbf{procedure} \emph{preempted}(\(b'\)) \textbf{is}\\
+\strut ~~~~\textbf{if} \(b' \leq \mathit{leader\_ballot}\) \textbf{then
+return}\\
+\strut ~~~~\(\mathit{active} := \mathit{false}\);
+\(\mathit{leader\_ballot} := (b'.\mathit{round} + 1, \mathit{self})\);
+\(\mathit{commanders} := \emptyset\);
+\(\mathit{commanded} := \emptyset\); \(\mathit{scout} := \bot\)\\
+\strut ~~~~\textbf{if} \(\mathit{trusted} = \mathit{self}\)
+\textbf{then} \emph{start-scout}(\(\mathit{leader\_ballot}\))
+
+}
+
+\end{algorithmfloat}%
+
+Here \(\mathit{keep\text{-}max}\) stores \((b'', c)\) for slot \(s\)
+unless the scout already holds a pvalue for \(s\) with a ballot at least
+\(b''\), and \(\mathit{pmax}\) maps each slot to the command of the
+highest-ballot pvalue held for it. The operator \(\lhd\) is the
+survey's: \(x \lhd y\) is \(y\) together with every element of \(x\)
+whose slot \(y\) does not mention. The map \(\mathit{commanded}\) holds
+every command the leader has sent a \(\textit{P2a}\) for under its
+current ballot; Section~\ref{sec-synod-open-rerun} explains why an
+adoption lays it over \(\mathit{pmax}\).
+
+Algorithm~\ref{alg-leader-phase2} gives the second phase, the handling
+of proposals and the announcement of decisions.
+
+\begin{algorithmfloat}
+
+\caption{\label{alg-leader-phase2}The leader, phase two and decisions}
+
+\centering{
+
+\textbf{Implements:} MultiPaxosSynod, leader role, phase two
+(\texttt{on\_propose}, \texttt{start\_commander}, \texttt{on\_p2b},
+\texttt{decide}, \texttt{on\_decision}).\\
+\textbf{State:} \(\mathit{commanders} := \emptyset\), a map from slot to
+\((b, c, \mathit{waitfor})\); \(\mathit{decided} := \emptyset\), a map
+from slot to command.\\
+\strut \\
+\textbf{upon event}
+\(\langle \mathit{sy}, \textit{Propose} \mid s, c \rangle\), or
+\(\langle \textit{Propose} \mid s, c \rangle\) \textbf{from} \(q\),
+\textbf{do}\\
+\strut ~~~~\textbf{if} the proposal came from \(q\) \textbf{and}
+\(\mathit{decided}[s] = c'\) \textbf{then send}
+\(\langle \textit{Decision} \mid s, c' \rangle\) \textbf{to} \(q\);
+\textbf{return}\\
+\strut ~~~~\textbf{if} \(s < \mathit{collected}\) \textbf{then trigger}
+\(\langle \mathit{sy}, \textit{Collected} \mid s \rangle\);
+\textbf{return}\\
+\strut ~~~~\textbf{if} \(\mathit{active}\) \textbf{then}\\
+\strut ~~~~~~~~\textbf{if} \(s \notin \mathit{proposals}\) \textbf{then}
+\(\mathit{proposals}[s] := c\); \emph{start-commander}(\(s, c\))\\
+\strut ~~~~\textbf{else if} \(\mathit{trusted} = \mathit{self}\)
+\textbf{then}\\
+\strut ~~~~~~~~\textbf{if} \(s \notin \mathit{proposals}\) \textbf{then}
+\(\mathit{proposals}[s] := c\)\\
+\strut ~~~~\textbf{else if} the proposal is local \textbf{and}
+\(\mathit{trusted} \neq \bot\) \textbf{then}\\
+\strut ~~~~~~~~remove \(s\) from \(\mathit{proposals}\); \textbf{send}
+\(\langle \textit{Propose} \mid s, c \rangle\) \textbf{to}
+\(\mathit{trusted}\)\\
+\strut \\
+\textbf{procedure} \emph{start-commander}(\(s, c\)) \textbf{is}\\
+\strut ~~~~\(\mathit{commanded}[s] := c\);
+\(\mathit{commanders}[s] := (\mathit{leader\_ballot}, c, A)\)\\
+\strut ~~~~\textbf{for all} \(\alpha \in A\) \textbf{do send}
+\(\langle \textit{P2a} \mid \langle \mathit{leader\_ballot}, s, c \rangle \rangle\)
+\textbf{to} \(\alpha\)\\
+\strut \\
+\textbf{upon event} \(\langle \textit{P2b} \mid b', s \rangle\)
+\textbf{from} \(\alpha\) \textbf{such that}
+\(s \in \mathit{commanders}\) \textbf{do}\\
+\strut ~~~~\((b, c, W) := \mathit{commanders}[s]\)\\
+\strut ~~~~\textbf{if} \(b' < b\) \textbf{then return}\\
+\strut ~~~~\textbf{if} \(b' > b\) \textbf{then} remove \(s\) from
+\(\mathit{commanders}\); \emph{preempted}(\(b'\)); \textbf{return}\\
+\strut ~~~~\(W := W \setminus \{\alpha\}\)\\
+\strut ~~~~\textbf{if} \(|W| < |A|/2\) \textbf{then} remove \(s\) from
+\(\mathit{commanders}\); \emph{decide}(\(s, c\))\\
+\strut \\
+\textbf{procedure} \emph{decide}(\(s, c\)) \textbf{is}\\
+\strut ~~~~\(\mathit{decided}[s] := c\)\\
+\strut ~~~~\textbf{for all} \(q \in A \setminus \{\mathit{self}\}\)
+\textbf{do send} \(\langle \textit{Decision} \mid s, c \rangle\)
+\textbf{to} \(q\)\\
+\strut ~~~~\textbf{trigger}
+\(\langle \mathit{sy}, \textit{Decision} \mid s, c \rangle\)\\
+\strut \\
+\textbf{upon event} \(\langle \textit{Decision} \mid s, c \rangle\)
+\textbf{from} \(q\) \textbf{do}\\
+\strut ~~~~\textbf{if} \(s \notin \mathit{decided}\) \textbf{then}
+\(\mathit{decided}[s] := c\)\\
+\strut ~~~~\textbf{trigger}
+\(\langle \mathit{sy}, \textit{Decision} \mid s, c \rangle\)
+
+}
+
+\end{algorithmfloat}%
+
+Under the colocation of §4.4 a replica proposes to its local leader
+only. A leader that can act on the proposal does so; one that cannot
+forwards it to the process \(\Omega\) trusts. A proposal that arrived
+from another process is never forwarded again, so a proposal travels at
+most two hops even when two detectors disagree.
+
+\subsection{Retransmission and
+escalation}\label{sec-synod-retransmission}
+
+The survey's pseudocode assumes that no message is lost. Over a session
+link a message can be lost only at the end of a session, and the link
+reports that end. The leader therefore resends on the
+\emph{establishment} of a session: to the peer that just reconnected, it
+resends the \(\textit{P1a}\) of a running scout or the \(\textit{P2a}\)
+of each commander still waiting for that peer. A periodic sweep provides
+a backstop and two escalations (Algorithm~\ref{alg-sweep}).
+
+\begin{algorithmfloat}
+
+\caption{\label{alg-sweep}Retransmission and escalation}
+
+\centering{
+
+\textbf{Implements:} MultiPaxosSynod, retransmission
+(\texttt{resend\_to}, \texttt{sweep}).\\
+\textbf{Parameters:} \(\delta_{\mathit{escalate}}\);
+\(\delta_{\mathit{resend}} := \delta_{\mathit{escalate}}/2\).\\
+\strut \\
+\textbf{upon event}
+\(\langle \mathit{sl}, \textit{SessionEstablished} \mid q, k \rangle\)
+\textbf{do}\\
+\strut ~~~~\textbf{if}
+\(\mathit{scout} \neq \bot \wedge q \in \mathit{scout.waitfor}\)
+\textbf{then send}
+\(\langle \textit{P1a} \mid \mathit{scout}.b \rangle\) \textbf{to}
+\(q\)\\
+\strut ~~~~\textbf{else if} \(\mathit{active}\) \textbf{then for all}
+\((s, (b, c, W)) \in \mathit{commanders}\) \textbf{with} \(q \in W\)
+\textbf{do send}
+\(\langle \textit{P2a} \mid \langle b, s, c \rangle \rangle\)
+\textbf{to} \(q\)\\
+\strut \\
+\textbf{upon event} \(\langle \textit{Timeout} \rangle\) \textbf{do} ▷
+\emph{every} \(\delta_{\mathit{sweep}}\)\\
+\strut ~~~~\textbf{if} \(\mathit{scout} \neq \bot\) \textbf{then}\\
+\strut ~~~~~~~~\textbf{if} the scout started
+\(\delta_{\mathit{escalate}}\) ago \textbf{then}
+\emph{start-scout}(\(\mathit{scout}.b\)) ▷ \emph{lost} P1a\\
+\strut ~~~~~~~~\textbf{else if} it last sent
+\(\delta_{\mathit{resend}}\) ago \textbf{then} resend \(\textit{P1a}\)
+to \(\mathit{scout.waitfor}\)\\
+\strut ~~~~\textbf{else if} \(\mathit{active}\) \textbf{then}\\
+\strut ~~~~~~~~\textbf{if} some commander started
+\(\delta_{\mathit{escalate}}\) ago \textbf{then} ▷ \emph{lost
+preemption}\\
+\strut ~~~~~~~~~~~~\(\mathit{active} := \mathit{false}\);
+\(\mathit{commanders} := \emptyset\);
+\emph{start-scout}(\(\mathit{leader\_ballot}\)) ▷ \emph{keeps}
+commanded\\
+\strut ~~~~~~~~\textbf{else for all} commanders that last sent
+\(\delta_{\mathit{resend}}\) ago \textbf{do} resend \(\textit{P2a}\) to
+their \(W\)
+
+}
+
+\end{algorithmfloat}%
+
+The three cases of the sweep correspond to the three Synod liveness
+violations of Liu, Chand and Stoller. A lost \(\textit{P1a}\) leaves a
+scout without a majority and without a preemption; the scout restarts. A
+lost \(\textit{P2b}\) leaves a slot undecided; the commander resends. A
+lost preemption is the case a naive design mishandles. A majority has
+adopted a higher ballot, so resending \(\textit{P2a}\) can never
+succeed, and the leader must return to phase one, where the acceptors'
+answers name the higher ballot and the leader learns that it was
+preempted.
+
+Both restarts run phase one again under the \emph{same} ballot. For a
+lost \(\textit{P1a}\) this is idempotent. For a lost preemption it is
+how the leader learns what it missed, and choosing a higher ballot
+instead would discard phase-two work already accepted under the current
+ballot. Rerunning under the same ballot carries an obligation the survey
+never had to state, which Section~\ref{sec-synod-open-rerun} sets out.
+
+The sweep decides how often the question is asked;
+\(\delta_{\mathit{resend}}\) decides how often it is answered. An
+earlier version resent on every sweep, with the sweep period below the
+delivery bound, and phase two cost 3.6 times the messages the algorithm
+requires. The threshold now sits between a round trip and the
+escalation, and the sweep may be as frequent as the implementation
+likes.
+
+\subsection{Collection}\label{sec-synod-collection}
+
+The replica above reports, periodically, the slot below which it has
+applied everything. Each process sends its report to every member and
+keeps the latest report it has received from each. The \emph{watermark}
+is the highest slot \(w\) such that at least
+\(\lfloor |A|/2 \rfloor + 1\) members have reported applying everything
+below \(w\). When the watermark rises, the process discards, in memory,
+every accepted pvalue, proposal and decision below it, and records the
+new watermark by a compaction that retires the accepts below it
+(Algorithm~\ref{alg-collect}).
+
+\begin{algorithmfloat}
+
+\caption{\label{alg-collect}Collection below the watermark}
+
+\centering{
+
+\textbf{Implements:} MultiPaxosSynod, collection (\texttt{on\_applied},
+\texttt{watermark}, \texttt{collect}).\\
+\textbf{State:} \(\mathit{reported} := \emptyset\), a map from member to
+slot.\\
+\strut \\
+\textbf{upon event}
+\(\langle \mathit{sy}, \textit{Applied} \mid s \rangle\) \textbf{do}\\
+\strut ~~~~\emph{note}(\(\mathit{self}, s\)); \textbf{for all}
+\(q \in A \setminus \{\mathit{self}\}\) \textbf{do send}
+\(\langle \textit{Applied} \mid s \rangle\) \textbf{to} \(q\)\\
+\strut \\
+\textbf{upon event} \(\langle \textit{Applied} \mid s \rangle\)
+\textbf{from} \(q\) \textbf{do} \emph{note}(\(q, s\))\\
+\strut \\
+\textbf{procedure} \emph{note}(\(q, s\)) \textbf{is}\\
+\strut ~~~~\(\mathit{reported}[q] := \max(\mathit{reported}[q], s)\);
+\(w :=\) the \((\lfloor |A|/2 \rfloor + 1)\)-th largest value in
+\(\mathit{reported}\)\\
+\strut ~~~~\textbf{if} \(w > \mathit{collected}\) \textbf{then}\\
+\strut ~~~~~~~~\(\mathit{collected} := w\); \emph{compact}(record with
+\(\mathit{collected} = w\), keep accepts with slot \(\geq w\))\\
+\strut ~~~~~~~~discard \(\mathit{accepted}\), \(\mathit{proposals}\) and
+\(\mathit{decided}\) below \(w\)
+
+}
+
+\end{algorithmfloat}%
+
+Collection creates a hazard that the survey names in §4.2. Before it, an
+acceptor that reports nothing for a slot has accepted nothing for it.
+After it, an acceptor may report nothing because it has forgotten the
+slot. The \(\textit{P1b}\) therefore carries the acceptor's watermark,
+and a leader skips every slot below the highest watermark in its
+majority. The implementation enforces the skip in two places.
+\(\textit{adopted}\) drops proposals below the watermark it learned,
+which covers what the leader already held, and a \(\textit{Propose}\)
+below the leader's watermark is refused with \(\textit{Collected}\),
+which covers a proposal that arrives later. The survey needs only the
+first, because its replica never proposes below its own position; a port
+cannot assume that of its caller, and a test split a slot when only the
+first was present.
+
+Collection also costs something. The \(f\) replicas that may lag behind
+the watermark can no longer learn the decisions they missed from the
+leaders, which have discarded them. §4.2 supplies the remedy: ``replicas
+can learn decisions, and the application state that results from those
+decisions, from one another''. A refused proposal raises
+\(\textit{Collected}\), the replica asks a peer with
+\(\textit{CatchUp}\), and the peer's replica answers with
+\(\textit{Teach}\), or with a snapshot when it no longer holds the
+decisions either (Section~\ref{sec-replica-snapshots}).
+
+\section{Correctness}\label{sec-synod-correctness}
+
+\subsection{Safety}\label{sec-synod-safety}
+
+We say that command \(c\) is \emph{chosen} for slot \(s\) at ballot
+\(b\) if a majority of \(A\) has accepted \(\langle b, s, c \rangle\),
+that is, each member of the majority has at some time executed the
+acceptor's accept branch for that pvalue. The proof follows §2.4 of the
+survey, with three changes: an acceptor keeps one pvalue per slot
+(§4.1), it accepts under \(b \geq \mathit{ballot\_num}\), and slots
+below a watermark are forgotten (§4.2).
+
+Throughout, we assume that no process loses storage. A recovered
+acceptor then holds a promise at least as high as any ballot it
+revealed, and every pvalue it accepted above its watermark: the promise
+is written before the \(\textit{P1b}\) that reveals it, each accept is
+appended before the \(\textit{P2b}\) that reveals it, and recovery takes
+the promise to be the higher of the recorded promise and the highest
+ballot among the recovered accepts. A lost compaction returns an
+acceptor to a lower watermark and to accepts it held before the
+compaction, which is a state it held; every invariant below that holds
+of the earlier state therefore continues to hold.
+
+\begin{lemma}[Acceptor
+monotonicity]\protect\hypertarget{lem-acceptor-monotone}{}\label{lem-acceptor-monotone}
+
+For every acceptor \(\alpha\): (i) \(\alpha.\mathit{ballot\_num}\) never
+decreases; (ii) every pvalue \(\alpha\) accepts has a ballot equal to
+\(\alpha.\mathit{ballot\_num}\) immediately after the accept; (iii) for
+each slot \(s\), the ballots of the pvalues \(\alpha\) accepts for \(s\)
+never decrease, so the pvalue \(\alpha\) reports for \(s\) has the
+highest ballot among those it has accepted for \(s\) since its watermark
+passed below \(s\).
+
+\end{lemma}
+
+\begin{proof}
+Both handlers assign \(\mathit{ballot\_num}\) only a value at least its
+current one, and recovery restores a value at least the highest
+revealed, which gives (i). The accept branch runs only when
+\(b \geq \mathit{ballot\_num}\) and sets \(\mathit{ballot\_num} := b\),
+which gives (ii). For (iii), an accept for \(s\) at ballot \(b\) happens
+when \(b \geq \mathit{ballot\_num}\); by (i) and (ii) every earlier
+accept for \(s\) had a ballot at most the value of
+\(\mathit{ballot\_num}\) at that time, hence at most \(b\). The acceptor
+overwrites \(\mathit{accepted}[s]\) on each accept, so it holds the
+latest, which is the highest.
+\end{proof}
+
+\begin{lemma}[No accept below a
+promise]\protect\hypertarget{lem-no-late-accept}{}\label{lem-no-late-accept}
+
+If acceptor \(\alpha\) sends
+\(\langle \textit{P1b} \mid b', \ldots \rangle\), then \(\alpha\) never
+afterwards accepts a pvalue with a ballot below \(b'\).
+
+\end{lemma}
+
+\begin{proof}
+When \(\alpha\) sends the \(\textit{P1b}\),
+\(\alpha.\mathit{ballot\_num} = b'\). By
+Lemma~\ref{lem-acceptor-monotone} (i) it stays at least \(b'\), and the
+accept branch requires \(b \geq \mathit{ballot\_num}\).
+\end{proof}
+
+The leader's side rests on one invariant, which the survey calls C1, and
+which the next statement makes precise for this implementation.
+
+\begin{definition}[Single command per ballot and slot
+(C1)]\protect\hypertarget{def-c1}{}\label{def-c1}
+
+For every ballot \(b\) and slot \(s\), every \(\textit{P2a}\) ever sent
+with ballot \(b\) and slot \(s\) carries the same command.
+
+\end{definition}
+
+In the survey C1 holds because a leader spawns at most one commander per
+ballot and slot, and adopts each ballot once. Here a ballot can be
+adopted twice, because the escalation of Algorithm~\ref{alg-sweep}
+reruns phase one under the same ballot, so C1 needs its own argument.
+
+\begin{lemma}[C1 holds]\protect\hypertarget{lem-c1}{}\label{lem-c1}
+
+For every ballot \(b\) and slot \(s\), every \(\textit{P2a}\) sent with
+ballot \(b\) and slot \(s\) carries the same command.
+
+\end{lemma}
+
+\begin{proof}
+A ballot names its leader, so only that leader sends \(\textit{P2a}\)
+under \(b\). A leader writes a round before its first \(\textit{P1a}\)
+under it, and a recovered leader starts at the round after the one on
+record, so two incarnations never share a ballot. Consider one
+incarnation holding \(b\).
+
+Every \(\textit{P2a}\) under \(b\) for \(s\) is sent by
+\emph{start-commander}\((s, c)\), or resent by the sweep or on a
+session's establishment from a commander that \emph{start-commander}
+created. \emph{start-commander} records \(\mathit{commanded}[s] := c\),
+and \(\mathit{commanded}\) is cleared only when the ballot changes. It
+suffices to show that once \(\mathit{commanded}[s] = c\), every later
+call \emph{start-commander}\((s, c')\) under \(b\) has \(c' = c\).
+
+Such a call comes from \emph{adopted} or from a \(\textit{Propose}\)
+while active. In \emph{adopted}, \(\mathit{proposals}\) is overlaid with
+\(\mathit{commanded}\) before commanders start, so
+\(\mathit{proposals}[s] = c\). A \(\textit{Propose}\) while active
+starts a commander only if \(s \notin \mathit{proposals}\). Being active
+means an adoption under \(b\) has run since the leader last became
+inactive, and that adoption set \(\mathit{proposals}[s] = c\). Between
+then and now, \(\mathit{proposals}[s]\) is removed only by collection,
+which removes \(\mathit{commanded}[s]\) with it and refuses any later
+proposal below the watermark, or by forwarding, which happens only while
+the leader is inactive. So \(s \in \mathit{proposals}\), and no
+commander starts.
+\end{proof}
+
+\begin{theorem}[Agreement]\protect\hypertarget{thm-synod-agreement}{}\label{thm-synod-agreement}
+
+If \(c\) is chosen for slot \(s\) at ballot \(b\), then every
+\(\textit{P2a}\) with slot \(s\) and a ballot \(b' \geq b\) carries
+\(c\).
+
+\end{theorem}
+
+\begin{proof}
+By induction on \(b'\) over the ballots at least \(b\), which are
+well-ordered (Section~\ref{sec-notation-basic}).
+
+\emph{Case \(b' = b\).} Every acceptor in the majority that chose \(c\)
+accepted \(\langle b, s, c \rangle\), which some \(\textit{P2a}\)
+carried. By C1 every \(\textit{P2a}\) for \(\langle b, s \rangle\)
+carries \(c\).
+
+\emph{Case \(b' > b\).} Suppose a \(\textit{P2a}\)
+\(\langle b', s, c' \rangle\) is sent. Only the leader of \(b'\) sends
+\(\textit{P2a}\) under \(b'\), and it does so only while active at
+\(b'\), so it previously executed
+\emph{adopted}\((b', \mathit{pvals}, w)\) on the answers of a majority
+\(Q'\) of \(A\), each of which sent
+\(\langle \textit{P1b} \mid b', r_\alpha, w_\alpha \rangle\). Consider
+the last adoption at \(b'\) that preceded the send; the command \(c'\)
+is either \(\mathit{pmax}(\mathit{pvals})[s]\) or, if \(\mathit{pvals}\)
+holds nothing for \(s\), a command the leader already held in
+\(\mathit{proposals}\) or received in a \(\textit{Propose}\) afterwards.
+Since the leader commanded slot \(s\), \(s \geq w\), where \(w\) is the
+highest watermark reported in \(Q'\).
+
+Let \(Q\) be the majority that chose \(c\) at \(b\).
+\(Q \cap Q' \neq \emptyset\); let \(\alpha\) be in both. By
+Lemma~\ref{lem-no-late-accept}, \(\alpha\) accepted
+\(\langle b, s, c \rangle\) before it sent its \(\textit{P1b}\) at
+\(b'\), because \(b < b'\). Its watermark when it sent that
+\(\textit{P1b}\) was at most \(w \leq s\), so it had not forgotten slot
+\(s\), and by Lemma~\ref{lem-acceptor-monotone} (iii) it reported for
+\(s\) a pvalue \(\langle b_\alpha, s, c_\alpha \rangle\) with
+\(b \leq b_\alpha\). Every ballot an acceptor in \(Q'\) reports is at
+most \(b'\), since \(\mathit{ballot\_num} = b'\) when it answers. Hence
+\(\mathit{pvals}\) holds a pvalue for \(s\), and its maximum
+\(\langle b^*, s, c^* \rangle\) satisfies \(b \leq b^* \leq b'\), and
+\(c' = c^*\).
+
+If \(b^* < b'\), the pvalue \(\langle b^*, s, c^* \rangle\) was accepted
+by some acceptor, so some \(\textit{P2a}\) carried it, and by the
+induction hypothesis \(c^* = c\). If \(b^* = b'\), some acceptor
+accepted a \(\textit{P2a}\) \(\langle b', s, c^* \rangle\), and by C1 it
+carries the same command as every other \(\textit{P2a}\) for
+\(\langle b', s \rangle\), including the one we started from; that is,
+\(c^* = c'\), which is consistent but does not yet give \(c' = c\). In
+that case consider the first \(\textit{P2a}\) for
+\(\langle b', s \rangle\); it follows an adoption at \(b'\) in which no
+acceptor could yet report a pvalue at \(b'\) for \(s\), so the argument
+above applies to it with \(b^* < b'\) and shows that it carries \(c\).
+By C1, \(c' = c\).
+\end{proof}
+
+\begin{corollary}[]\protect\hypertarget{cor-s1}{}\label{cor-s1}
+
+S1 holds: no two different commands are decided for the same slot.
+
+\end{corollary}
+
+\begin{proof}
+A process indicates \(\langle \textit{Decision} \mid s, c \rangle\) in
+three ways: a commander of its own counted a majority of
+\(\textit{P2b}\) for \(\langle b, s \rangle\); it received a
+\(\textit{Decision}\) message; or, at the replica, it learned the
+decision from a peer's \(\textit{Teach}\) or snapshot. A
+\(\textit{Decision}\) message is sent only by a commander that counted a
+majority, or by a process answering from its \(\mathit{decided}\) map or
+its replica's decisions, which hold only commands indicated as decided.
+By induction over the order of events, every decision therefore
+originates in a commander that counted a majority of \(\textit{P2b}\)
+\((b, s)\) from distinct acceptors.
+
+An acceptor sends \(\textit{P2b}\) \((b, s)\) with
+\(\mathit{ballot\_num} = b\) only if it executed the accept branch for a
+\(\textit{P2a}\) with ballot \(b\) and slot \(s\); by C1 that
+\(\textit{P2a}\) carried the commander's command. So a majority accepted
+\(\langle b, s, c \rangle\) and \(c\) is chosen at \(b\). If \(c\) is
+chosen at \(b\) and \(c'\) at \(b'\) with \(b \leq b'\),
+Theorem~\ref{thm-synod-agreement} gives \(c' = c\).
+\end{proof}
+
+\begin{theorem}[Validity]\protect\hypertarget{thm-s2}{}\label{thm-s2}
+
+S2 holds: every decided command was proposed for its slot.
+
+\end{theorem}
+
+\begin{proof}
+A leader sends \(\textit{P2a}\) \(\langle b, s, c \rangle\) only for a
+pair \(\langle s, c \rangle\) in its \(\mathit{proposals}\). That map
+receives pairs from two sources: a \(\textit{Propose}\) for \(s\) with
+command \(c\), or \(\mathit{pmax}\) of the pvalues reported in phase
+one, each of which some acceptor accepted from some earlier
+\(\textit{P2a}\). By induction on the order in which \(\textit{P2a}\)
+messages are sent, every one of them carries a command proposed for its
+slot. A decision is a command a majority accepted, which a
+\(\textit{P2a}\) carried.
+\end{proof}
+
+S4 holds by construction: the watermark is the
+\((\lfloor |A|/2 \rfloor + 1)\)-th largest reported position, reports
+only increase, and \(\textit{Collected}\) is indicated only below the
+watermark.
+
+\subsection{Running phase one again under the same
+ballot}\label{sec-synod-open-rerun}
+
+Lemma~\ref{lem-c1} depends on the overlay of \(\mathit{commanded}\) in
+\emph{adopted}, and an earlier version of the implementation lacked it.
+Without the overlay, a rerun of phase one under ballot \(b\) replaces
+\(\mathit{proposals}[s]\) with \(\mathit{pmax}(\mathit{pvals})[s]\).
+Suppose the leader had already sent \(\langle b, s, c \rangle\), and the
+second majority contains no acceptor that accepted it but contains one
+that accepted \(\langle b_0, s, c^* \rangle\) with \(b_0 < b\) and
+\(c^* \neq c\). The leader then sends \(\langle b, s, c^* \rangle\), and
+C1 fails. Agreement fails with it: acceptors holding
+\(\langle b, s, c \rangle\) and \(\langle b, s, c^* \rangle\) report
+equal ballots for \(s\) to a later leader, and \emph{keep-max} retains
+whichever answer arrived first, so a later ballot can choose \(c\) after
+\(c^*\) was decided.
+
+A fully running leader is shielded from this by its own acceptor, which
+accepts each of the leader's \(\textit{P2a}\) at once and answers the
+leader's \(\textit{P1a}\) first, so every rerun majority reports
+\(\langle b, s, c \rangle\). A recovering leader is not shielded,
+because its acceptor withholds answers during the storage handshake of
+Chapter~\ref{sec-durability}. The test
+\texttt{a\_leader\_rerunning\_phase\_one\_under\_its\_own\_ballot\_never\_commands\_a\_second\_value\_for\_a\_slot}
+drives five acceptors through that schedule. Without the overlay, slot 1
+receives two decisions, 777 and 111.
+
+The overlay is sound because the first adoption under \(b\) already made
+\(c\) the command ballot \(b\) may choose for \(s\)
+(Theorem~\ref{thm-synod-agreement}, applied to the first
+\(\textit{P2a}\) under \(b\)), and by C1 anything accepted under \(b\)
+for \(s\) is \(c\). The alternative repair, escalating to a fresh ballot
+as Figure 7 does after a preemption, would also restore C1, at the cost
+of a durable round write per escalation and of the accepted work the
+same-ballot rerun exists to keep.
+
+The gap was found while writing Section~\ref{sec-synod-safety}, not by
+the test suite. The proof of agreement takes C1 as a step, and on this
+one path the step could not be justified from the code. The repository's
+safety audit, which removes each clause the argument rests on and
+requires the registered tests to fail
+(Section~\ref{sec-evidence-mutation}), could not have found it, because
+the clause it needed did not exist to be removed. It is now a mutation
+of its own, \texttt{synod-rerun-forgets-commanded}.
+
+\subsection{Liveness}\label{sec-synod-liveness}
+
+We argue S3 informally, in the manner of Cachin, Guerraoui and Rodrigues
+for their leader-driven consensus (\citeproc{ref-cachin2011}{Cachin et
+al. 2011}, ch.~5). Fix an execution with the following properties after
+some time \(t_0\): \(\Omega\) has settled on a correct process \(\ell\);
+a majority \(Q\) of \(A\) is correct, has completed any recovery
+handshake, and holds sessions with \(\ell\) that do not end; message
+delay is bounded by \(\Delta\); and \(\delta_{\mathit{escalate}}\)
+exceeds the time to complete one phase with \(Q\).
+
+After \(t_0\) no process other than \(\ell\) starts a scout, because
+only a trusted process does. If \(\ell\) is not active, it starts a
+scout when \(\Omega\) trusts it or when it is preempted. A scout either
+completes with the answers of \(Q\), is preempted, or is restarted after
+\(\delta_{\mathit{escalate}}\). Each preemption raises \(\ell\)'s ballot
+above the one that beat it. The ballots of processes other than \(\ell\)
+stop increasing after \(t_0\), because none of them runs phase one, so
+after finitely many preemptions \(\ell\) holds the highest ballot any
+acceptor has seen, and its next scout completes. \(\ell\) is then
+active.
+
+An active \(\ell\) starts a commander for each proposal it holds or
+receives. With no higher ballot in the system, every acceptor of \(Q\)
+accepts, and the commander completes within a round trip, or within
+\(\delta_{\mathit{resend}}\) plus a round trip if a message was lost
+before \(t_0\). The decision is sent to every member and indicated at
+\(\ell\).
+
+A correct process \(p\) that proposes for \(s\) either has its proposal
+forwarded to \(\ell\) or, if its own detector has not yet settled, has
+it dropped. In both cases it repeats the proposal after
+\(\delta_{\mathit{repropose}}\), and once its detector has settled the
+repeat reaches \(\ell\). Then either \(\ell\) has decided \(s\) and
+answers with the decision, or \(s\) is open and \(\ell\) commands it, or
+\(s\) is below \(\ell\)'s watermark and \(\ell\) answers with
+\(\textit{Collected}\). In each case \(p\) eventually indicates
+\(\textit{Decision}\) or \(\textit{Collected}\) for \(s\).
+
+\section{Departures from the source, and their
+reasons}\label{sec-synod-departures}
+
+Each departure below is stated in full in the module's own
+documentation, beside the code it concerns. Appendix~\ref{sec-decisions}
+collects them with the alternatives considered.
+
+\subsection{\texorpdfstring{A \(\textit{P2b}\) names its
+slot}{A \textbackslash textit\{P2b\} names its slot}}\label{a-textitp2b-names-its-slot}
+
+Figure 4 answers a \(\textit{P2a}\) with
+\(\langle \textit{p2b}, \alpha, b \rangle\), and the commander thread
+that sent the request receives it. Without threads, a leader running
+commanders for several slots cannot tell from
+\(\langle \textit{p2b}, \alpha, b \rangle\) which of them is answered.
+The slot was already determined by the request, so adding it changes no
+guarantee.
+
+\subsection{A reply below the current ballot is
+stale}\label{sec-synod-stale}
+
+Figures 6(a) and 6(b) treat any reply whose ballot differs from the
+attempt's as a preemption. For a thread that is sound, since a reply to
+an earlier attempt is addressed to a thread that has exited. A scout
+that is a field receives such replies. Taken literally, the figure then
+discards the running scout on a late answer to the previous attempt, the
+leader ignores the reported ``preemption'' because its ballot is lower,
+and the leader is left with no scout, inactive, while \(\Omega\)
+continues to trust it. A test measured this before the guard existed.
+The implementation classifies a reply against the attempt it reaches:
+above is a preemption, equal is an answer, below is stale and discarded.
+
+\subsection{\texorpdfstring{The acceptor accepts under
+\(b \geq \mathit{ballot\_num}\)}{The acceptor accepts under b \textbackslash geq \textbackslash mathit\{ballot\textbackslash\_num\}}}\label{sec-synod-accept-geq}
+
+Figure 4 accepts only when \(b = \mathit{ballot\_num}\), and the
+commander treats any reply naming a different ballot as a preemption.
+These compose because §2.3 asserts that every \(\textit{P2b}\) carries a
+ballot at least the request's, and that assertion depends on the
+acceptor having seen phase one before phase two. Over a session link it
+may not have: a \(\textit{P1a}\) lost at a session ending, a scout that
+completes without that acceptor, and a retransmitted \(\textit{P2a}\)
+that then reaches it with \(\mathit{ballot\_num} < b\). Under the
+survey's text the acceptor refuses, the commander reads the lower ballot
+as a preemption and exits, and the leader ignores the preemption. The
+slot then has no commander until the escalation.
+
+The implementation takes the condition of the 2011 report, which is also
+the repair Liu, Chand and Stoller give for what they call the
+useless-replies issue. Lemma~\ref{lem-acceptor-monotone} shows that
+safety is unaffected: the acceptor still adopts ballots monotonically,
+and still never accepts below a ballot it has adopted.
+
+\subsection{\texorpdfstring{Liveness comes from
+\(\Omega\)}{Liveness comes from \textbackslash Omega}}\label{liveness-comes-from-omega}
+
+§3 has a preempted leader monitor its rival by pinging, with an
+additive-increase, multiplicative-decrease timeout, and names the
+concept failure detection. The implementation composes an eventual
+leader detector instead, and a leader runs phase one only while trusted.
+A preemption moves the leader's ballot past the one that beat it but
+starts no scout unless the leader is still trusted, which ends the duel
+that §3 describes. \(\Omega\) names one leader where the source's scheme
+lets any correct leader win a race; it is the stronger assumption and
+the simpler mechanism. Its cost is that a correct process \(\Omega\)
+never trusts never leads.
+
+\subsection{Colocation, forwarding and answering a decided
+slot}\label{sec-synod-colocation}
+
+Under §4.4 the replica sends each proposal to its local leader, and a
+leader that cannot act on it forwards it to the process \(\Omega\)
+trusts. A commander announces its decision to every member, because
+every replica needs it. The cost is that delivery of a proposal now
+depends on the detector: a proposal forwarded to a leader that has
+crashed is lost, and the replica's re-proposal
+(Section~\ref{sec-replica-repropose}) recovers it.
+
+A decision is announced once, by the commander that counted the
+majority. A process the announcement missed has no other source, because
+nothing retransmits a decision after its commander has exited. The
+leader therefore keeps the slots it has seen decided, with their
+commands, and answers a re-proposal for one of them with the decision,
+sent to the asker alone. This is the leader's half of the repair Liu,
+Chand and Stoller give for their fourth violation. The command in the
+answer comes from the decision and never from \(\mathit{proposals}\): a
+leader that commanded another value, was preempted and never adopted
+again still holds that value in \(\mathit{proposals}\), and answering
+from it would report a command that was never chosen.
+
+A leader that has yielded forwards even a slot it holds a proposal for.
+Otherwise the guard \(s \notin \mathit{proposals}\) would drop every
+later proposal its own replica made for that slot, and the re-proposal
+that exists to recover a stalled slot would be defeated by the process's
+own memory.
+
+\subsection{Both reductions of §4}\label{both-reductions-of-4}
+
+§4 opens by saying that ``the described protocol is not practical'', and
+gives two reductions. Both are applied. §4.1 keeps one pvalue per slot
+per acceptor instead of one per ballot and slot; §4.2 collects below a
+watermark. With §4.1 a choice can outlive every record of it: the
+survey's own example has a majority accept
+\(\langle \langle 0, \lambda \rangle, 1, c \rangle\) and a later leader
+overwrite one of the two copies, after which no majority stores the
+chosen pvalue. Agreement survives, because every later ballot had to
+read the maximum from a majority, and the proof of
+Theorem~\ref{thm-synod-agreement} carries the choice forward through
+that chain of adoptions rather than through anything still stored. One
+consequence for testing: a checker that reads acceptor state can no
+longer see what was chosen, and the suite's checker reads the trace of
+messages instead.
+
+\chapter{The replica}\label{sec-replica}
+
+The replica turns the Synod protocol's per-slot decisions into a
+replicated state machine. It assigns each submitted command to a slot,
+applies decided commands to the application's state machine in slot
+order, filters commands decided more than once, and recovers slots whose
+decisions it missed. It is Figure 1 of the survey, with the application
+state as a type parameter, the reconfiguration branch implemented
+(Chapter~\ref{sec-reconfiguration}), and the replica's half of the
+fourth liveness repair of Liu, Chand and Stoller.
+
+\section{Specification}\label{sec-replica-spec}
+
+The application sees the replica through a port. A \emph{position}
+counts application commands applied; a slot counts every decided
+command, including no-ops, reconfigurations and duplicates, so the two
+differ and are distinct types (Section~\ref{sec-replica-positions}).
+
+\begin{modulefloat}
+
+\caption{\label{mod-rsm}Interface and properties of the replicated state
+machine}
+
+\centering{
+
+\textbf{Module:}\\
+\textbf{Name:} ReplicatedStateMachine, \textbf{instance} \emph{rsm},
+over a state machine \(M\).\\
+\textbf{Request:}
+\(\langle \mathit{rsm}, \textit{Submit} \mid v \rangle\): submits
+application operation \(v\).\\
+\textbf{Request:}
+\(\langle \mathit{rsm}, \textit{Reconfigure} \mid S \rangle\): proposes
+that the membership become the set \(S\).\\
+\textbf{Indication:}
+\(\langle \mathit{rsm}, \textit{Applied} \mid i, \kappa, v, o \rangle\):
+operation \(v\), submitted by \(\kappa\), is applied at position \(i\)
+with output \(o\).\\
+\textbf{Indication:}
+\(\langle \mathit{rsm}, \textit{Installed} \mid i, x \rangle\): a
+snapshot was installed; every position below \(i\) is reflected in the
+state, and \(x\) is the machine's report of the jump.\\
+\textbf{Indication:}
+\(\langle \mathit{rsm}, \textit{Configured} \mid e, S \rangle\): the
+configuration of epoch \(e\), with members \(S\), takes effect.\\
+\textbf{Indication:}
+\(\langle \mathit{rsm}, \textit{Left} \mid e \rangle\): this process is
+a member of no configuration it serves, the last being \(e\).\\
+\textbf{Indication:}
+\(\langle \mathit{rsm}, \textit{StorageScopeEnded} \mid q \rangle\):
+process \(q\) lost an acknowledged write
+(Chapter~\ref{sec-durability}).\\
+\textbf{Indication:}
+\(\langle \mathit{rsm}, \textit{Boundary} \mid \beta \rangle\): a
+session with a peer ended or began.\\
+\textbf{Properties:}\\
+RSM1 {[}\emph{always}{]} (\emph{Total order}): if two processes indicate
+\(\textit{Applied}\) at position \(i\), they indicate the same
+operation, from the same submitter.\\
+RSM2 {[}\emph{always}{]} (\emph{No creation}): if
+\(\textit{Applied} \mid i, \kappa, v, o\) is indicated, then \(\kappa\)
+submitted \(v\).\\
+RSM3 {[}\emph{always}{]} (\emph{Determinism}): every process applies the
+operations at positions below \(i\) in position order, so each process's
+state after position \(i\) is the same.\\
+RSM4 {[}\emph{retention}{]} (\emph{No duplication}): a submitted
+operation is applied at most once, provided every slot that decides it
+lies within \(\mathit{RETAIN}\) slots of the first.\\
+RSM5 {[}\emph{Ω settles}{]} (\emph{Termination}): an operation submitted
+by a correct process that remains a member is eventually applied at
+every correct process that remains a member.
+
+}
+
+\end{modulefloat}%
+
+The replica's own indication for an applied operation is named
+\(\textit{Ordered}\); the port classifies it as \(\textit{Applied}\).
+For a log machine, which records the sequence and takes no snapshot, the
+replica also satisfies a narrower port, the \emph{total-order log}, and
+reports every position through \(\textit{Ordered}\).
+
+The properties carry the replica's scopes. RSM1 to RSM3 hold
+\emph{always}, provided no process loses storage. RSM4 holds within a
+retention window measured in slots: §4.2 accepts this weakening for the
+duplicate filter explicitly, and Section~\ref{sec-replica-duplicates}
+gives the bound. RSM5 depends on \(\Omega\), on a majority of each
+configuration being correct, and on the requester remaining a member
+long enough. Every indication of the Synod protocol that reports the end
+of a scope is propagated, so the replica adds
+\(\textit{StorageScopeEnded}\) and the session events to its own
+interface, and adds \(\textit{Left}\) for the end of its own membership.
+
+\section{The source}\label{sec-replica-source}
+
+Figure 1 of the survey, quoted below for comparison, is the replica the
+implementation transcribes.
+
+\begin{verbatim}
+process Replica(leaders, initial_state)
+  var state := initial_state, slot_in := 1, slot_out := 1;
+  var requests := ∅, proposals := ∅, decisions := ∅;
+
+  function propose()
+    while slot_in < slot_out + WINDOW ∧ ∃c : c ∈ requests do
+      if ∃op : ⟨slot_in − WINDOW, ⟨·, ·, op⟩⟩ ∈ decisions ∧ isreconfig(op) then
+        leaders := op.leaders;
+      end if
+      if ∄c' : ⟨slot_in, c'⟩ ∈ decisions then
+        requests := requests \ {c};
+        proposals := proposals ∪ {⟨slot_in, c⟩};
+        ∀λ ∈ leaders : send(λ, ⟨propose, slot_in, c⟩);
+      end if
+      slot_in := slot_in + 1;
+    end while
+  end function
+
+  function perform(⟨κ, cid, op⟩)
+    if (∃s : s < slot_out ∧ ⟨s, ⟨κ, cid, op⟩⟩ ∈ decisions) ∨ isreconfig(op) then
+      slot_out := slot_out + 1;
+    else
+      ⟨next, result⟩ := op(state);
+      atomic
+        state := next; slot_out := slot_out + 1;
+      end atomic
+      send(κ, ⟨response, cid, result⟩);
+    end if
+  end function
+
+  for ever
+    switch receive()
+      case ⟨request, c⟩ :
+        requests := requests ∪ {c};
+      case ⟨decision, s, c⟩ :
+        decisions := decisions ∪ {⟨s, c⟩};
+        while ∃c' : ⟨slot_out, c'⟩ ∈ decisions do
+          if ∃c'' : ⟨slot_out, c''⟩ ∈ proposals then
+            proposals := proposals \ {⟨slot_out, c''⟩};
+            if c'' ≠ c' then requests := requests ∪ {c''};
+          end if
+          perform(c');
+        end while
+    end switch
+    propose();
+  end for
+end process
+\end{verbatim}
+
+The survey states five invariants of the replica, which
+Section~\ref{sec-replica-invariants} proves for the implementation.
+
+\section{Algorithm}\label{sec-replica-algorithm}
+
+Algorithm~\ref{alg-replica-propose} gives the path from a submission to
+a proposal. The replica keeps requests in a queue, where the figure
+picks any member of a set, so that no request is passed over while later
+ones are proposed. A command is a triple of the submitting process, a
+request identifier and an operation; the identifier pairs the process's
+incarnation with a counter (Section~\ref{sec-durability-cid}).
+
+\begin{algorithmfloat}
+
+\caption{\label{alg-replica-propose}Submission and proposal}
+
+\centering{
+
+\textbf{Implements:} MultiPaxosReplica, submission and proposal
+(\texttt{submit}, \texttt{transfer}, \texttt{pump}).\\
+\textbf{State:} \(\mathit{slot\_in} := 1\); \(\mathit{slot\_out} := 1\);
+\(\mathit{requests}\), a queue; \(\mathit{proposals}\),
+\(\mathit{decisions}\), maps from slot to command;
+\(\mathit{proposed\_at}\), a map from slot to time.\\
+\strut \\
+\textbf{upon event}
+\(\langle \mathit{rsm}, \textit{Submit} \mid v \rangle\) \textbf{do}\\
+\strut ~~~~append
+\(\langle \mathit{self}, \mathit{cid}, \textit{App}(v) \rangle\) to
+\(\mathit{requests}\), with a fresh \(\mathit{cid}\); \emph{transfer}\\
+\strut \\
+\textbf{procedure} \emph{transfer} \textbf{is}\\
+\strut ~~~~\(\mathit{slot\_in} := \max(\mathit{slot\_in}, \mathit{slot\_out})\)\\
+\strut ~~~~\textbf{while}
+\(\mathit{requests} \neq \emptyset \wedge \mathit{slot\_in} < \mathit{slot\_out} + \mathit{WINDOW}\)
+\textbf{do}\\
+\strut ~~~~~~~~\(C :=\) the configuration owning \(\mathit{slot\_in}\);
+\textbf{if} none is known, or this process has no instance for it,
+\textbf{then break}\\
+\strut ~~~~~~~~\textbf{if}
+\(\mathit{slot\_in} \notin \mathit{decisions} \wedge \mathit{slot\_in} \notin \mathit{proposals}\)
+\textbf{then}\\
+\strut ~~~~~~~~~~~~\(c :=\) \emph{dequeue}(\(\mathit{requests}\));
+\(\mathit{proposals}[\mathit{slot\_in}] := c\);
+\(\mathit{proposed\_at}[\mathit{slot\_in}] := \mathit{now}\)\\
+\strut ~~~~~~~~~~~~\textbf{trigger}
+\(\langle \mathit{sy}_C, \textit{Propose} \mid \mathit{slot\_in}, c \rangle\)\\
+\strut ~~~~~~~~\(\mathit{slot\_in} := \mathit{slot\_in} + 1\)
+
+}
+
+\end{algorithmfloat}%
+
+The replica proposes to the Synod instance of the configuration that
+owns the slot, and that instance's local leader commands or forwards it.
+The figure's broadcast to every leader becomes a call into one child, by
+the colocation of §4.4.
+
+Algorithm~\ref{alg-replica-decide} gives the handling of decisions. A
+decision is stored; then every decided slot from \(\mathit{slot\_out}\)
+upwards is performed in order. A proposal of this replica's that lost
+its slot to a different command returns to the queue, unless it was a
+no-op.
+
+\begin{algorithmfloat}
+
+\caption{\label{alg-replica-decide}Decisions and their application}
+
+\centering{
+
+\textbf{Implements:} MultiPaxosReplica, decisions (\texttt{decided},
+\texttt{drain}, \texttt{perform}).\\
+\textbf{State:} \(\mathit{performed}\), the set of commands decided
+below \(\mathit{slot\_out}\) within the retention window;
+\(\mathit{machine}\); \(\mathit{positions} := 0\).\\
+\strut \\
+\textbf{upon event}
+\(\langle \mathit{sy}_C, \textit{Decision} \mid s, c \rangle\)
+\textbf{such that} \(s \geq \mathit{slot\_out}\) \textbf{do}\\
+\strut ~~~~\textbf{if} \(s \notin \mathit{decisions}\) \textbf{then}
+\(\mathit{decisions}[s] := c\)\\
+\strut ~~~~\textbf{while} \(\mathit{slot\_out} \in \mathit{decisions}\)
+\textbf{do}\\
+\strut ~~~~~~~~\(c' := \mathit{decisions}[\mathit{slot\_out}]\)\\
+\strut ~~~~~~~~\textbf{if} \(\mathit{slot\_out} \in \mathit{proposals}\)
+\textbf{then}\\
+\strut ~~~~~~~~~~~~\(c'' :=\) remove
+\(\mathit{proposals}[\mathit{slot\_out}]\); \textbf{if}
+\(c'' \neq c' \wedge c''\) is not a no-op \textbf{then} append \(c''\)
+to \(\mathit{requests}\)\\
+\strut ~~~~~~~~\emph{perform}(\(c'\))\\
+\strut ~~~~discard decisions more than \(\mathit{RETAIN}\) slots below
+\(\mathit{slot\_out}\); \emph{retire}
+(Section~\ref{sec-reconfig-algorithm}); \emph{transfer}\\
+\strut \\
+\textbf{procedure}
+\emph{perform}(\(c = \langle \kappa, \mathit{cid}, \mathit{op} \rangle\))
+\textbf{is}\\
+\strut ~~~~\textbf{if} \(c \in \mathit{performed}\) \textbf{then}
+\(\mathit{slot\_out} := \mathit{slot\_out} + 1\); \textbf{return}\\
+\strut ~~~~\emph{append} \(\textit{Applied}(\mathit{slot\_out}, c)\);
+\(\mathit{performed} := \mathit{performed} \cup \{c\}\)\\
+\strut ~~~~\textbf{case} \(\mathit{op}\) \textbf{of}\\
+\strut ~~~~~~~~\(\textit{App}(v)\):
+\(o := \mathit{machine}.\mathit{apply}(\kappa, v)\); \textbf{trigger}
+\(\langle \mathit{rsm}, \textit{Ordered} \mid \mathit{positions}, \kappa, v, o \rangle\);
+\(\mathit{positions} := \mathit{positions} + 1\)\\
+\strut ~~~~~~~~\(\textit{Reconfigure}(S)\): add \((e + 1, S)\) to the
+schedule, owning slots from \(\mathit{slot\_out} + \mathit{WINDOW}\)
+(Chapter~\ref{sec-reconfiguration})\\
+\strut ~~~~~~~~\(\textit{Noop}\): nothing\\
+\strut ~~~~\(\mathit{slot\_out} := \mathit{slot\_out} + 1\); take a
+snapshot if one is due (Section~\ref{sec-replica-snapshots})
+
+}
+
+\end{algorithmfloat}%
+
+The figure's test for a duplicate,
+\(\exists s < \mathit{slot\_out} : \langle s, c \rangle \in
+\mathit{decisions}\), scans every decision below \(\mathit{slot\_out}\).
+The set \(\mathit{performed}\) is exactly that set, because
+\emph{perform} runs once per slot in slot order, so membership answers
+the same question in logarithmic time. The append of the applied entry
+precedes the \(\textit{Ordered}\) that reveals it.
+
+Algorithm~\ref{alg-replica-sweep} gives the periodic work. The replica
+reports its progress to the Synod instances, flushes the reconfiguration
+window with no-ops if it is responsible for doing so, proposes again for
+every slot whose proposal has gone unanswered for
+\(\delta_{\mathit{repropose}}\), and asks a peer for missing decisions
+when it detects a gap.
+
+\begin{algorithmfloat}
+
+\caption{\label{alg-replica-sweep}The sweep, and catching up}
+
+\centering{
+
+\textbf{Implements:} MultiPaxosReplica, the sweep (\texttt{on\_timer},
+\texttt{maybe\_report}, \texttt{flush}, \texttt{resweep}).\\
+\textbf{Parameters:} \(\delta_{\mathit{sweep}}\),
+\(\delta_{\mathit{report}}\), \(\delta_{\mathit{repropose}}\).\\
+\strut \\
+\textbf{upon event} \(\langle \textit{Timeout} \rangle\) \textbf{do} ▷
+\emph{every} \(\delta_{\mathit{sweep}}\)\\
+\strut ~~~~\textbf{if} \(\delta_{\mathit{report}}\) has passed since the
+last report \textbf{then for all} instances \(C\) \textbf{do trigger}
+\(\langle \mathit{sy}_C, \textit{Applied} \mid \mathit{slot\_out} \rangle\)\\
+\strut ~~~~\emph{flush} (Section~\ref{sec-reconfig-flush})\\
+\strut ~~~~\textbf{for all} \(s \in \mathit{proposals}\) \textbf{with}
+\(s \notin \mathit{decisions}\) \textbf{and}
+\(\mathit{proposed\_at}[s] + \delta_{\mathit{repropose}} \leq \mathit{now}\)
+\textbf{do}\\
+\strut ~~~~~~~~\(\mathit{proposed\_at}[s] := \mathit{now}\);
+\textbf{trigger}
+\(\langle \mathit{sy}_{C(s)}, \textit{Propose} \mid s, \mathit{proposals}[s] \rangle\)\\
+\strut ~~~~\textbf{if}
+\(\mathit{slot\_out} \notin \mathit{decisions} \wedge \exists s > \mathit{slot\_out} : s \in \mathit{decisions}\)
+\textbf{then} \(\mathit{catching\_up} := \mathit{true}\)\\
+\strut ~~~~\textbf{if} \(\mathit{catching\_up}\) \textbf{then trigger}
+\(\langle \mathit{sy}_{\mathit{newest}}, \textit{CatchUp} \mid \mathit{slot\_out} \rangle\)\\
+\strut \\
+\textbf{upon event}
+\(\langle \mathit{sy}_C, \textit{Collected} \mid s \rangle\) \textbf{do}
+\textbf{trigger}
+\(\langle \mathit{sy}_C, \textit{CatchUp} \mid s \rangle\)\\
+\strut \\
+\textbf{upon event}
+\(\langle \mathit{sy}_C, \textit{CatchUpWanted} \mid q, s \rangle\)
+\textbf{do}\\
+\strut ~~~~\textbf{if} \(s\) is below every decision this replica holds
+\textbf{and} below \(\mathit{slot\_out}\) \textbf{then}\\
+\strut ~~~~~~~~\textbf{trigger}
+\(\langle \mathit{sy}_C, \textit{Ship} \mid q, \mathit{snapshot} \rangle\);
+\(s := \mathit{slot\_out}\)\\
+\strut ~~~~\textbf{for all} \((t, c) \in \mathit{decisions}\)
+\textbf{with} \(t \geq s\) \textbf{do trigger}
+\(\langle \mathit{sy}_C, \textit{Teach} \mid q, t, c \rangle\)
+
+}
+
+\end{algorithmfloat}%
+
+\subsection{Proposing again for the same
+slot}\label{sec-replica-repropose}
+
+Figure 1 acts only on messages that arrive. If the decision for a slot
+never arrives, \(\mathit{slot\_out}\) stops, the window fills,
+\(\mathit{slot\_in}\) stops, and the replica makes no further progress.
+This is the fourth liveness violation of Liu, Chand and Stoller. Its
+repair has two halves. The replica proposes the same command again,
+\emph{for the same slot}, after \(\delta_{\mathit{repropose}}\); and a
+leader that has seen the slot decided answers with the decision
+(Section~\ref{sec-synod-colocation}). Proposing into a new slot instead
+would leave the old slot unfilled, which is the condition being
+repaired.
+
+The replica does not try to determine why the decision has not come. The
+proposal may have been forwarded to a leader that crashed, the decision
+may have been lost at a session ending, or consensus may still be
+running. A repeated proposal is safe in each case. Where the slot is
+open, the leader's guard \(s \notin \mathit{proposals}\) drops the
+repeat; where the proposal was lost, the repeat is the first the leader
+hears of it; where the slot is decided, the leader answers. The
+threshold can therefore be generous without risk to safety. What it
+cannot be is absent.
+
+\subsection{Detecting a gap}\label{detecting-a-gap}
+
+A replica that holds a decision above \(\mathit{slot\_out}\) but none
+for \(\mathit{slot\_out}\) itself has missed a decision. Within one
+configuration, the next leader's phase one would eventually recover the
+slot, and the re-proposal would reach a leader that knows it. Once that
+configuration is retired everywhere else, neither happens, so the
+replica asks a peer directly. The rule was added after a seeded test
+crashed the old leader at the instant it applied a reconfiguration, and
+the session ending took the decision for that slot on its way to one
+member (Section~\ref{sec-reconfig-retired}).
+
+\section{Invariants}\label{sec-replica-invariants}
+
+The survey's replica invariants are R1 to R5. We restate each for the
+implementation and give the argument.
+
+\begin{proposition}[R1: one command per
+slot]\protect\hypertarget{prp-r1}{}\label{prp-r1}
+
+If \(\langle s, c \rangle\) is in one replica's \(\mathit{decisions}\)
+and \(\langle s, c' \rangle\) in another's, then \(c = c'\).
+
+\end{proposition}
+
+\begin{proof}
+A replica stores a decision only on a \(\textit{Decision}\) indication
+from a Synod instance, or from a peer's snapshot, whose entries are
+decisions the peer stored in the same way. By
+Section~\ref{sec-reconfig-safety} each slot is decided by exactly one
+instance, and by Corollary~\ref{cor-s1} that instance decides at most
+one command for it. The replica never replaces an entry in
+\(\mathit{decisions}\).
+\end{proof}
+
+\begin{proposition}[R2: everything below \(\mathit{slot\_out}\) is
+decided]\protect\hypertarget{prp-r2}{}\label{prp-r2}
+
+For every replica and every slot \(s\) with
+\(1 \leq s < \mathit{slot\_out}\), the replica has applied the decision
+for \(s\), or has installed a snapshot that covers \(s\).
+
+\end{proposition}
+
+\begin{proof}
+\(\mathit{slot\_out}\) increases only in \emph{perform}, which runs only
+for a slot that has a decision, and in installing a snapshot, which sets
+\(\mathit{slot\_out}\) to the snapshot's slot.
+\end{proof}
+
+\begin{proposition}[R3: the state is the decisions applied in
+order]\protect\hypertarget{prp-r3}{}\label{prp-r3}
+
+A replica's machine state is the result of applying, in slot order, the
+application operations of the commands decided for the slots below
+\(\mathit{slot\_out}\), omitting each command already applied at a lower
+slot.
+
+\end{proposition}
+
+\begin{proof}
+By induction on the events that change \(\mathit{slot\_out}\).
+\emph{perform} applies the decision for \(\mathit{slot\_out}\) exactly
+when it is an application command not in \(\mathit{performed}\), and
+increments \(\mathit{slot\_out}\) in every case. A snapshot installed
+from a peer is that peer's state at the snapshot's slot, for which the
+same statement holds by the induction hypothesis at the peer, and R1
+makes the decisions it reflects the same as this replica's. Recovery
+replays the applied entries recorded after the latest snapshot, in the
+order they were appended, which is slot order.
+\end{proof}
+
+R1 to R3 together give RSM1 and RSM3: two replicas that have both
+applied position \(i\) applied the same sequence of operations up to it.
+One qualification is the duplicate filter's, discussed below.
+
+\begin{proposition}[R4: \(\mathit{slot\_out}\) never
+decreases]\protect\hypertarget{prp-r4}{}\label{prp-r4}
+
+~
+
+\end{proposition}
+
+\begin{proof}
+Within an incarnation every assignment to \(\mathit{slot\_out}\)
+increments it, or sets it to a snapshot's slot after checking that the
+snapshot lies above it. Across a recovery, \(\mathit{slot\_out}\) is
+rebuilt from the latest snapshot and the applied entries after it; the
+append of each applied entry precedes any effect that reveals the new
+value, so the recovered value is at least any value the replica
+revealed. A lost compaction leaves an earlier snapshot together with the
+entries after it, from which the same value is recovered.
+\end{proof}
+
+The survey writes R5 as
+\(\mathit{slot\_in} < \mathit{slot\_out} + \mathit{WINDOW}\), and its
+sentence says that a replica proposes only for slots whose configuration
+it knows. The formula and the sentence differ. The loop in
+\emph{propose} tests the guard and then increments
+\(\mathit{slot\_in}\), so a loop that exits with requests queued leaves
+\(\mathit{slot\_in} = \mathit{slot\_out} + \mathit{WINDOW}\) exactly,
+and the strict inequality fails until \(\mathit{slot\_out}\) next
+advances. The implementation follows the sentence.
+
+\begin{proposition}[R5: proposals stay within the
+window]\protect\hypertarget{prp-r5}{}\label{prp-r5}
+
+Whenever a replica proposes for slot \(t\),
+\(t < \mathit{slot\_out} + \mathit{WINDOW}\) at that moment.
+
+\end{proposition}
+
+\begin{proof}
+\emph{transfer} checks the guard before using \(\mathit{slot\_in}\). A
+re-proposal reuses a slot that satisfied the guard when first proposed,
+and \(\mathit{slot\_out}\) has not decreased since (R4). A no-op from
+\emph{flush} is proposed only for a slot below the first slot of the
+next configuration, which lies at most \(\mathit{WINDOW}\) above the
+slot of the reconfiguration, itself below \(\mathit{slot\_out}\).
+\end{proof}
+
+R5 carries the safety of reconfiguration, and
+Section~\ref{sec-reconfig-safety} uses it.
+
+\section{Duplicates and the retention
+window}\label{sec-replica-duplicates}
+
+A command can be decided in two slots. A replica proposes a command for
+one slot, a leader forwards it, the replica proposes it again after a
+displacement, and both proposals succeed. §4.2 separates the state the
+leaders and acceptors keep, which is unnecessary once \(f+1\) replicas
+hold a decision, from the state the replica keeps to filter duplicates,
+which it calls unavoidable:
+
+\begin{quote}
+because commands may be decided in multiple slots, replicas each
+maintain a set of all decisions to filter out such duplicates. In
+practice, it is often sufficient if such information is only kept for a
+certain amount of time, making the probability of duplicate execution
+negligible.
+\end{quote}
+
+The implementation keeps the decisions for the \(\mathit{RETAIN}\) slots
+below \(\mathit{slot\_out}\), and \(\mathit{performed}\) holds their
+commands. A duplicate arriving more than \(\mathit{RETAIN}\) slots after
+the first would be applied a second time; RSM4 is scoped accordingly.
+The window is measured in slots rather than in time, because the risk
+depends on how far apart two slots deciding one command can be, not on
+how long the run has lasted.
+
+The collection watermark cannot serve as this bound. The watermark says
+that \(f + 1\) replicas have applied up to a slot, which says nothing
+about whether a command decided below it may be decided again above it.
+
+\section{Positions are not slots}\label{sec-replica-positions}
+
+A slot counts decided commands; a position counts application commands
+applied. They diverge for three reasons: a duplicate takes a slot and no
+position, and so do no-ops and reconfigurations. An implementation that
+used the slot as the position would be correct until the first duplicate
+and wrong afterwards, so the two are distinct types, and a test drives a
+command decided in two slots deliberately.
+
+\section{Snapshots}\label{sec-replica-snapshots}
+
+§4.2 says that replicas ``can learn decisions, and the application state
+that results from those decisions, from one another'', and leaves the
+form of that state open. Here it is a \emph{snapshot}:
+
+\[
+\mathit{Snapshot} = (\mathit{slot}, \mathit{positions}, \mathit{state}, \mathit{dedup}, \mathit{schedule})
+\]
+
+where \(\mathit{slot}\) is the first slot the snapshot does not cover,
+\(\mathit{positions}\) the number of application commands it reflects,
+\(\mathit{state}\) the machine's own serialisation, \(\mathit{dedup}\)
+the decisions for the \(\mathit{RETAIN}\) slots below \(\mathit{slot}\),
+and \(\mathit{schedule}\) the configurations in use. The duplicate
+filter is part of the snapshot because a replica that installs one has
+never seen the commands applied below it, and would otherwise apply a
+command decided again just above the snapshot a second time.
+
+A snapshot is used in two ways, with different durability.
+
+\emph{Taken, as a compaction.} A replica whose machine supports
+snapshots records one every \(\mathit{SNAPSHOT\_EVERY}\) applied
+entries, and retires the applied entries it covers, in a single
+compaction. If the compaction is lost, the replica recovers from the
+previous snapshot and the entries after it, a state it held. The log
+machine takes none, because its snapshot is the whole sequence; taking
+one would rewrite everything and bound nothing.
+
+\emph{Installed, as a write.} A replica asked for decisions from below
+everything it holds answers with a snapshot of its current state,
+carried by the Synod instance as cargo it does not inspect, and then the
+decisions above it. The receiver writes the snapshot into its record as
+an acknowledged write, and only then retires its own applied entries
+below it by compaction. The installation is a write because the
+receiver's next report of \(\mathit{slot\_out}\) reveals the jump:
+leaders that count this replica among the \(f + 1\) holding a slot must
+be able to rely on that after a restart.
+
+The layer above is told what happened. A log replica replays an
+\(\textit{Ordered}\) for every position the snapshot covered, from the
+commands in the log, so a reader of the log sees every position. Any
+other replica indicates \(\textit{Installed}\), naming the first
+position after the snapshot: the positions it covered arrive as state,
+and continuing silently from a later position would conceal the end of
+the guarantee that every position is reported.
+
+Installing has one further consequence. A proposal of this replica's
+that is still outstanding for a slot below the snapshot was decided one
+way or another, and the replica will never learn which. If its command
+is in the snapshot's duplicate filter, it was applied; otherwise the
+replica returns it to the queue, as Figure 1 returns a displaced
+command. A command applied more than \(\mathit{RETAIN}\) slots below the
+snapshot is not in the filter and would be applied twice, which is the
+retention window's existing scope applied to this path.
+
+\section{Departures from the source}\label{sec-replica-departures}
+
+\begin{itemize}
+\tightlist
+\item
+  \textbf{The application state is a type parameter.} The page's
+  \texttt{Replica(leaders,\ initial\_state)} takes the state as an
+  argument; the implementation takes a \texttt{StateMachine} type, whose
+  default value is the initial state, and applies \texttt{op(state)} in
+  \emph{perform}. The default machine is the ordered log.
+\item
+  \textbf{The broadcast to leaders is a call into one child}, by the
+  colocation of §4.4.
+\item
+  \textbf{The duplicate check is indexed rather than scanned.}
+\item
+  \textbf{The request set is a queue.} The figure picks an arbitrary
+  request; first-in, first-out ensures that none is passed over
+  indefinitely.
+\item
+  \textbf{The window has both of its reasons.} In the survey it exists
+  so that a reconfiguration decided at slot \(s\) can take effect at
+  \(s + \mathit{WINDOW}\). The implementation applies that reason
+  (Chapter~\ref{sec-reconfiguration}), and the window also bounds how
+  far the pipeline runs ahead.
+\item
+  \textbf{The replica reports its progress periodically}, as §4.2
+  requires for collection, rather than on its own traffic. A replica
+  that applies nothing is the one whose position others most need.
+\item
+  \textbf{The replica proposes again for an unanswered slot}, and
+  \textbf{asks a peer on a gap}.
+\end{itemize}
+
+\chapter{Durability and recovery}\label{sec-durability}
+
+§4.3 of the survey observes that Paxos tolerates the failure of a
+minority of acceptors and of all but one replica, and that beyond those
+bounds it preserves consistency but loses liveness. It therefore
+suggests keeping the state of acceptors and replicas on disk, and
+classifies a process that recovers from disk as slow rather than
+crashed. This chapter describes what the implementation writes, how a
+process recovers, and what it does about the case §4.3 leaves aside: a
+process that recovers without a write its storage acknowledged.
+
+\section{What is written, and when}\label{sec-durability-writes}
+
+Table~\ref{tbl-durable} lists every piece of durable state, how it is
+kept, and which effect it must precede. Each row is an instance of the
+durable-before-visible discipline of Section~\ref{sec-storage}.
+
+\begin{longtable}[]{@{}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.3333}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.3333}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.3333}}@{}}
+\caption{Durable state.}\label{tbl-durable}\tabularnewline
+\toprule\noalign{}
+\begin{minipage}[b]{\linewidth}\raggedright
+State
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Kept as
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Precedes
+\end{minipage} \\
+\midrule\noalign{}
+\endfirsthead
+\toprule\noalign{}
+\begin{minipage}[b]{\linewidth}\raggedright
+State
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Kept as
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Precedes
+\end{minipage} \\
+\midrule\noalign{}
+\endhead
+\bottomrule\noalign{}
+\endlastfoot
+the acceptor's promise & the Synod part of the record & the
+\(\textit{P1b}\) that reveals it \\
+an accepted pvalue & one appended entry, tagged with the epoch & the
+\(\textit{P2b}\) that reveals it \\
+the leader's round & the Synod part of the record & the first
+\(\textit{P1a}\) under it \\
+the Synod watermark & a compaction that also retires the accepts below
+it & the in-memory discard below it \\
+each peer's highest write count & the Synod part, whenever that part is
+written for another reason & nothing; see
+Section~\ref{sec-durability-limits} \\
+an applied command & one appended entry & the \(\textit{Ordered}\) that
+reveals it \\
+the incarnation & the replica's record, written at each recovery & the
+first request identifier minted in it \\
+a snapshot this replica took & a compaction that also retires the
+entries it covers & nothing \\
+a snapshot installed from a peer & a write, then a compaction retiring
+the entries it covers & the next progress report \\
+the retirement of a configuration & a compaction removing the instance's
+part and retiring its accepts & nothing \\
+\end{longtable}
+
+Accepts are appended rather than rewritten. The accepted set holds one
+pvalue per slot across the window of undecided slots; rewriting it on
+each accept would cost a window of pvalues per accept, while appending
+costs one. Recovery folds the entries into a map, keeping the latest
+accept for each slot, ignores entries below the recovered watermark, and
+takes the promise to be the higher of the recorded promise and the
+highest ballot among the surviving accepts. An accept implies the
+promise at its ballot, which is why an accept that also raises
+\(\mathit{ballot\_num}\) costs one append and not an append and a
+rewrite.
+
+\section{Recovery}\label{sec-durability-recovery}
+
+A Synod instance that recovers restores its promise, round, watermark
+and the write counts it has seen, and rebuilds its accepted set from its
+entries. It sets its leader ballot to the round after the one on record,
+so it never reuses a ballot. Its proposals, scout, commanders and
+decided map are volatile: a recovered leader is passive until \(\Omega\)
+trusts it, the replica proposes again what was outstanding, and
+decisions are relearned by catching up.
+
+A replica that recovers writes a new incarnation, restores its machine
+from the latest snapshot, replays the applied entries after it
+(rebuilding the schedule from the reconfigurations among them), and sets
+\(\mathit{slot\_in} := \mathit{slot\_out}\). It starts an instance for
+each configuration in the schedule of which it is a member and which it
+has not retired. When the instances report that the storage handshake
+below has completed, it asks a peer for whatever was decided while it
+was down.
+
+A slot the replica skipped as a duplicate after its last applied entry
+leaves no record, so the recovered \(\mathit{slot\_out}\) may be lower
+than before by the number of such slots. Their decisions are fetched
+again and skipped again within the retention window. A record per skip
+would remove this, at the cost of a write per duplicate, and the
+implementation does not pay it.
+
+\subsection{Request identifiers are scoped by the
+incarnation}\label{sec-durability-cid}
+
+A request identifier is a pair \((\mathit{incarnation}, \mathit{seq})\),
+where the incarnation is written once at each recovery and
+\(\mathit{seq}\) is a volatile counter. The submission path writes
+nothing for the identifier. A counter alone would restart at zero after
+a crash, and the recovered replica could mint an identifier that a
+peer's duplicate filter has already seen; the filter would then drop a
+genuinely new command as a repeat. The general rule, recorded in the
+repository's conventions, is that an identifier is as durable as the
+state it keys: here the duplicate filter is durable and cluster-wide, so
+the identifier must not repeat across incarnations.
+
+\section{Lost storage}\label{sec-durability-lost}
+
+§4.3 ends with a sentence that this implementation keeps: ``Only a
+process that suffers a permanent disk failure would be considered
+crashed.'' A process that loses a write its storage acknowledged is not
+merely slow, and the protocol cannot treat it as slow.
+
+The danger is specific. Suppose acceptor \(\alpha\) accepted
+\(\langle b, s, c \rangle\), its \(\textit{P2b}\) was counted toward the
+majority that chose \(c\), and the record of that accept is then lost. A
+later phase one can read slot \(s\) as empty at \(\alpha\), and if
+\(\alpha\) is the only acceptor in which the old majority and the new
+one meet, the new leader proposes freely for a slot already chosen.
+Nothing local to \(\alpha\) can recover the lost accept, because the
+only witness to it may be a leader holding a vote it has not yet
+completed a majority with.
+
+\emph{Paxos Made Live} (\citeproc{ref-chandra2007}{Chandra et al. 2007})
+proposes that a recovering process act only as a learner until it
+observes a complete instance started after its recovery. That rule does
+not close the case here: an instance can complete with a majority that
+excludes the recovering process while some leader still holds the stale
+vote. The repository's specification records a schedule that shows it.
+
+The implementation therefore detects lost storage wherever a witness is
+reachable, and the process that lost storage stops.
+
+\begin{algorithmfloat}
+
+\caption{\label{alg-handshake}The storage handshake}
+
+\centering{
+
+\textbf{Implements:} MultiPaxosSynod, the storage handshake
+(\texttt{on\_recovery}, \texttt{on\_hello}, \texttt{on\_hello\_ack},
+\texttt{witness}).\\
+\textbf{State:} \(\mathit{seen}\), a map from peer to the highest write
+count received; \(\mathit{recovering}\), the set of members yet to
+answer.\\
+\strut \\
+\textbf{upon event} \(\langle \textit{Recovery} \rangle\) \textbf{do}\\
+\strut ~~~~restore state from storage;
+\(\mathit{recovering} := A \setminus \{\mathit{self}\}\)\\
+\strut ~~~~\textbf{for all} \(q \in \mathit{recovering}\) \textbf{do
+send} \(\langle \textit{Hello} \mid \mathit{writes}() \rangle\)
+\textbf{to} \(q\)\\
+\strut ~~~~▷ \emph{answer no} P1a \emph{or} P2a, \emph{and start no
+scout, until} \(\mathit{recovering} = \emptyset\)\\
+\strut \\
+\textbf{upon event} any of \(\textit{P1a}\), \(\textit{P1b}\),
+\(\textit{P2b}\), \(\textit{Applied}\) \textbf{carrying} \(w\)
+\textbf{from} \(q\) \textbf{do}\\
+\strut ~~~~\(\mathit{seen}[q] := \max(\mathit{seen}[q], w)\)\\
+\strut \\
+\textbf{upon event} \(\langle \textit{Hello} \mid w \rangle\)
+\textbf{from} \(q\) \textbf{do}\\
+\strut ~~~~\textbf{send}
+\(\langle \textit{HelloAck} \mid \mathit{seen}[q] \rangle\) \textbf{to}
+\(q\)\\
+\strut ~~~~\textbf{if} \(\mathit{seen}[q] > w\) \textbf{then trigger}
+\(\langle \mathit{sy}, \textit{StorageScopeEnded} \mid q \rangle\)\\
+\strut ~~~~\(\mathit{seen}[q] := \max(\mathit{seen}[q], w)\)\\
+\strut \\
+\textbf{upon event} \(\langle \textit{HelloAck} \mid k \rangle\)
+\textbf{from} \(q\) \textbf{do}\\
+\strut ~~~~\textbf{if} \(k > \mathit{writes}()\) \textbf{then} stop;
+\textbf{trigger}
+\(\langle \mathit{sy}, \textit{StorageScopeEnded} \mid \mathit{self} \rangle\);
+\textbf{return}\\
+\strut ~~~~\(\mathit{recovering} := \mathit{recovering} \setminus \{q\}\);
+\textbf{if} \(\mathit{recovering} = \emptyset\) \textbf{then trigger}
+\(\langle \mathit{sy}, \textit{Recovered} \rangle\)
+
+}
+
+\end{algorithmfloat}%
+
+Every message a process sends about its own durable state carries the
+count of writes its store has acknowledged at the time: a
+\(\textit{P1a}\) after the round is written, a \(\textit{P1b}\) after
+the promise, a \(\textit{P2b}\) after the accept, a progress report
+after whatever the replica wrote. The leader that counted a vote
+therefore holds the count under which the vote was cast. A recovered
+process announces its count to every member, and again whenever a
+session is established, and every member answers with the highest count
+it has seen from it. A member holding a higher count than the one
+announced has witnessed a write that the announcer no longer has.
+
+\begin{theorem}[Detection]\protect\hypertarget{thm-detection}{}\label{thm-detection}
+
+Suppose process \(p\) recovers having lost an acknowledged write \(x\),
+and some member \(q\) of the instance received, before \(p\)'s crash, a
+message from \(p\) carrying a write count at least the count after
+\(x\), and has neither crashed since nor lost storage. Then \(p\)
+answers no \(\textit{P1a}\) or \(\textit{P2a}\) in that instance after
+its recovery, and both \(p\) and \(q\) indicate
+\(\textit{StorageScopeEnded}\) naming \(p\).
+
+\end{theorem}
+
+\begin{proof}
+Write counts are monotone in the store, so a store that lost \(x\)
+reports, after recovery, a count below the count after \(x\), at least
+until it has acknowledged as many new writes. Before answering any
+\(\textit{P1a}\) or \(\textit{P2a}\), \(p\) waits for an answer from
+every member, \(q\) included, and announces the count of its store
+before acknowledging any new write that could be revealed. \(q\)'s
+\(\mathit{seen}[p]\) is at least the count after \(x\), which exceeds
+the announced count. \(q\) therefore indicates
+\(\textit{StorageScopeEnded}\) for \(p\) and answers with its count, and
+\(p\), receiving a count above its own, stops and indicates the same.
+\end{proof}
+
+The wait is for every member, not a majority, because the sole witness
+may be the one leader outside any majority the recovering process could
+assemble. Its cost is that a member gone for good keeps a recovering
+process a learner in that instance until a reconfiguration removes the
+member. That is also how a replaced server rejoins: under a new
+identity, in a new configuration. Swapping an identity beneath a fixed
+configuration would be unsound for the acceptor role, because majorities
+of two different acceptor sets need not intersect. The survey's own
+answer, in §5, is Cheap Paxos (\citeproc{ref-lamport2004cheap}{Lamport
+and Massa 2004}), which ``reconfigures the system replacing the
+suspected acceptor with a fresh one'', by a command decided in a slot
+like any other. Chapter~\ref{sec-reconfiguration} implements that
+answer.
+
+Losing storage is the storage analogue of a session ending, and it is
+propagated in the same way. The Synod instance raises
+\(\textit{StorageScopeEnded}\), the replica raises it again, and the
+replica that lost storage applies nothing further.
+
+\subsection{What the handshake cannot
+detect}\label{sec-durability-limits}
+
+Two cases fall outside Theorem~\ref{thm-detection}, and in both the
+error is in the safe direction.
+
+A witness that has itself restarted answers with the count it last
+wrote. The map \(\mathit{seen}\) is written only when the Synod record
+is written for another reason (a promise, a round, a watermark), so a
+witness can under-report what it saw. A lower count under-detects and
+never accuses a process falsely.
+
+A write nobody was told about has no witness. A process that writes its
+round and crashes before any message leaves has lost nothing anyone
+relied on.
+
+\section{Every compaction is safe to
+lose}\label{sec-durability-compactions}
+
+Section~\ref{sec-defensive-compaction} set the obligation: the state
+before a compaction must be one the protocol recovers from correctly,
+because a lost compaction returns the process to it. The implementation
+has four compactions. We discharge the obligation for each.
+
+\begin{proposition}[Safe
+compactions]\protect\hypertarget{prp-compactions}{}\label{prp-compactions}
+
+For each compaction in the implementation, the state immediately before
+it is a state from which recovery preserves every property in
+Module~\ref{mod-synod} and Module~\ref{mod-rsm}.
+
+\end{proposition}
+
+\begin{proof}
+\emph{The Synod watermark.} Losing it returns the acceptor to a lower
+watermark and to the accepts below the new one, which it held.
+Collection discards what is unnecessary, not what a peer depends on: a
+leader that later learns the lower watermark from this acceptor takes
+the higher one from another member of its majority, or commands slots
+that are already decided, where Theorem~\ref{thm-synod-agreement} forces
+the decided command. The compaction rewrites only the watermark, copying
+the rest of the record as last written rather than from memory, so the
+promise and the write counts it carries are not reverted.
+
+\emph{A snapshot taken.} Losing it leaves the previous snapshot and the
+applied entries after it, which the replica held and from which recovery
+rebuilds the same state (Proposition~\ref{prp-r3}).
+
+\emph{The retirement after an installed snapshot.} The installation
+itself is a write and survives. Losing the compaction that follows
+leaves applied entries below the snapshot, which recovery skips because
+they lie below the snapshot's slot.
+
+\emph{The retirement of a configuration.} Losing it brings back an
+instance whose slots are all decided and below \(\mathit{slot\_out}\).
+The replica proposes nothing to it, since every proposal is routed by
+slot to its owning configuration (Section~\ref{sec-reconfig-safety}),
+and the retirement condition, which still holds, retires it again.
+\end{proof}
+
+The rule has a converse, which the implementation also observes:
+anything a peer depends on is a write. A promise, an accept, a peer's
+write count and an installed snapshot are all counted writes, and none
+is ever part of a compaction alone.
+
+\chapter{Reconfiguration}\label{sec-reconfiguration}
+
+A system that runs for long enough loses members for good, and a fixed
+membership then becomes a liability. Chapter~\ref{sec-durability} showed
+one way: a member that never returns keeps every recovering member a
+learner. This chapter describes how the membership changes, why the
+change is safe, and what the implementation had to add to make it live.
+
+\section{The source}\label{sec-reconfig-source}
+
+The survey treats reconfiguration in §2.1, through the
+\texttt{isreconfig} branch of Figure 1:
+
+\begin{quote}
+a client can propose a special reconfiguration command, which is decided
+in a slot just like any other command. However, if \(s\) is the index of
+the slot in which a new configuration is decided, it does not take
+effect until slot \(s + \mathit{WINDOW}\).
+\end{quote}
+
+In the survey a configuration is a set of leaders, and the acceptors are
+fixed. Liu, Chand and Stoller note that ``the new leaders can be set up
+with a new set of acceptors''. The implementation takes that reading,
+because replacing a dead acceptor is the purpose of the change. A
+configuration is an epoch and a set of members, each colocated as in
+§4.4, and each configuration runs its own Synod instance with fresh
+acceptors, ballots, watermark and leader detector.
+
+\section{The schedule}\label{sec-reconfig-schedule}
+
+Every replica keeps a \emph{schedule}: a list of configurations, each
+with the first slot it owns. The initial configuration has epoch \(0\)
+and owns slots from \(1\). Applying a reconfiguration command at slot
+\(s\), with member set \(S\), appends the configuration \((e + 1, S)\)
+owning slots from \(s + \mathit{WINDOW}\), where \(e\) is the epoch of
+the last configuration in the schedule. For a slot \(t\), \(C(t)\) is
+the last configuration in the schedule whose first slot is at most
+\(t\).
+
+\begin{figure}
+
+\centering{
+
+\includegraphics[width=5.5in,height=3.5in]{reconfiguration_files/figure-latex/dot-figure-1.png}
+
+}
+
+\caption{\label{fig-window}A reconfiguration decided at slot s.
+Configuration e owns every slot below s + WINDOW; configuration e + 1
+owns every slot from s + WINDOW. Slots s + 1 to s + WINDOW − 1 still
+belong to e, and the active leader of e fills any that are empty with
+no-ops.}
+
+\end{figure}%
+
+The schedule is part of the replica's durable state in two ways.
+Reconfigurations are applied commands, so they are among the applied
+entries, and recovery rebuilds the schedule from the latest snapshot and
+the reconfigurations after it. The schedule is also part of every
+snapshot, so a replica that installs one learns the configurations
+without having applied the commands that created them.
+
+\section{Specification}\label{sec-reconfig-spec}
+
+The replica's interface (Module~\ref{mod-rsm}) already carries the
+requests and indications. The properties below are added to it.
+
+\begin{modulefloat}
+
+\caption{\label{mod-reconfig}Reconfiguration properties of the
+replicated state machine}
+
+\centering{
+
+\textbf{Module:}\\
+\textbf{Name:} ReplicatedStateMachine, reconfiguration properties.\\
+\textbf{Properties:}\\
+RC1 {[}\emph{always}{]} (\emph{Schedule agreement}): if two replicas
+both know the configuration owning slot \(t\), they name the same
+configuration.\\
+RC2 {[}\emph{always}{]} (\emph{Single owner}): every decision for slot
+\(t\) is made by the Synod instance of \(C(t)\).\\
+RC3 {[}\emph{Ω settles}{]} (\emph{Effect}): if a reconfiguration is
+decided, and a majority of the old configuration and of the new are
+correct, then every correct member of the new configuration eventually
+indicates \(\textit{Configured}\) for it and applies commands in its
+slots.\\
+RC4 {[}\emph{always}{]} (\emph{Safe retirement}): a replica retires the
+instance of a configuration only after it has itself applied every slot
+the configuration owns, and a majority of that configuration or of a
+later one has reported doing the same.\\
+RC5 {[}\emph{membership}{]} (\emph{Leaving}): a process indicates
+\(\textit{Left}\) only when the configuration owning its
+\(\mathit{slot\_out}\) omits it and it has retired every instance it
+held; it applies nothing afterwards.
+
+}
+
+\end{modulefloat}%
+
+\section{Algorithm}\label{sec-reconfig-algorithm}
+
+Algorithm~\ref{alg-reconfig} gives the handling of a reconfiguration and
+the retirement of a configuration.
+
+\begin{algorithmfloat}
+
+\caption{\label{alg-reconfig}Reconfiguration and retirement}
+
+\centering{
+
+\textbf{Implements:} MultiPaxosReplica, reconfiguration
+(\texttt{reconfigure}, \texttt{flush}, \texttt{announce},
+\texttt{retire}).\\
+\textbf{State:} \(\mathit{schedule}\); \(\mathit{synods}\), a map from
+epoch to Synod instance; \(\mathit{retired\_below}\).\\
+\strut \\
+\textbf{procedure} \emph{reconfigure}(\(s, S\)) \textbf{is} ▷
+\emph{called by} perform \emph{for a} Reconfigure \emph{decided at}
+\(s\)\\
+\strut ~~~~\(e :=\) the last epoch in \(\mathit{schedule}\), plus one;
+append \(((e, S), s + \mathit{WINDOW})\) to \(\mathit{schedule}\)\\
+\strut ~~~~\textbf{if} \(\mathit{self} \in S\) \textbf{then} start an
+instance for \((e, S)\)\\
+\strut ~~~~\emph{flush}\\
+\strut \\
+\textbf{procedure} \emph{flush} \textbf{is} ▷ \emph{also called on every
+sweep}\\
+\strut ~~~~\(E := C(\mathit{slot\_out})\); \textbf{if} no later
+configuration is scheduled, \textbf{or} \(E\)'s leader here is not
+active, \textbf{then return}\\
+\strut ~~~~\textbf{for all} \(t\) \textbf{from} \(\mathit{slot\_out}\)
+\textbf{below} the first slot of the next configuration \textbf{do}\\
+\strut ~~~~~~~~\textbf{if}
+\(t \notin \mathit{proposals} \wedge t \notin \mathit{decisions}\)
+\textbf{then} propose a fresh no-op for \(t\) to \(E\)'s instance\\
+\strut \\
+\textbf{procedure} \emph{announce} \textbf{is} ▷ \emph{after each slot
+is performed}\\
+\strut ~~~~\textbf{if} \(C(\mathit{slot\_out})\) is later than the last
+configuration announced \textbf{then trigger}
+\(\langle \mathit{rsm}, \textit{Configured} \mid e, S \rangle\)\\
+\strut \\
+\textbf{procedure} \emph{retire} \textbf{is} ▷ \emph{after decisions are
+drained, and on every sweep}\\
+\strut ~~~~\textbf{while} the oldest instance \(E\) has an end slot
+\(z\) (the next configuration's first) \textbf{do}\\
+\strut ~~~~~~~~\(w :=\) the highest collection watermark of any instance
+this process holds\\
+\strut ~~~~~~~~\textbf{if} \(\mathit{slot\_out} < z \vee w < z\)
+\textbf{then break}\\
+\strut ~~~~~~~~drop \(E\)'s instance;
+\(\mathit{retired\_below} := E.e + 1\)\\
+\strut ~~~~~~~~\emph{compact}(record without \(E\)'s part, retire
+\(E\)'s accepts)\\
+\strut ~~~~\textbf{if} this process holds no instance \textbf{and}
+\(C(\mathit{slot\_out})\) omits it \textbf{then} stop; \textbf{trigger}
+\(\langle \mathit{rsm}, \textit{Left} \mid C(\mathit{slot\_out}).e \rangle\)
+
+}
+
+\end{algorithmfloat}%
+
+\section{Safety}\label{sec-reconfig-safety}
+
+The safety argument is the window. It requires no intersection between
+the members of two configurations, because no slot is ever decided by
+two instances.
+
+\begin{lemma}[Schedule agreement
+(RC1)]\protect\hypertarget{lem-schedule}{}\label{lem-schedule}
+
+For every slot \(t\), the configuration \(C(t)\) is determined by the
+decisions for slots at most \(t - \mathit{WINDOW}\). Any replica with
+\(t < \mathit{slot\_out} + \mathit{WINDOW}\) has applied all of those
+slots, and any two such replicas compute the same \(C(t)\).
+
+\end{lemma}
+
+\begin{proof}
+A reconfiguration decided at slot \(s\) owns slots from
+\(s + \mathit{WINDOW}\), so it affects \(C(t)\) only if
+\(s + \mathit{WINDOW} \leq t\), that is, \(s \leq t - \mathit{WINDOW}\).
+If \(t < \mathit{slot\_out} + \mathit{WINDOW}\) then
+\(t - \mathit{WINDOW} < \mathit{slot\_out}\), so by R2 every such slot
+has been applied, or covered by a snapshot whose schedule reflects it.
+Two replicas apply the same decisions in the same order (R1, R3), and
+epochs are assigned by position in the schedule, so both compute the
+same configurations with the same first slots. A reconfiguration decided
+at a slot at or above \(\mathit{slot\_out}\) owns slots from at least
+\(\mathit{slot\_out} + \mathit{WINDOW} > t\) and does not affect
+\(C(t)\).
+\end{proof}
+
+\begin{theorem}[Single owner
+(RC2)]\protect\hypertarget{thm-single-owner}{}\label{thm-single-owner}
+
+Every decision for slot \(t\) is made by the instance of \(C(t)\), and
+no two different commands are decided for \(t\).
+
+\end{theorem}
+
+\begin{proof}
+An instance decides a slot only for a command proposed to it for that
+slot (Theorem~\ref{thm-s2}). We show that every proposal for \(t\), from
+any process, reaches the instance of \(C(t)\). A proposal enters an
+instance in one of four ways.
+
+\emph{A new proposal from} transfer. It is made for
+\(t = \mathit{slot\_in}\) only when
+\(t < \mathit{slot\_out} + \mathit{WINDOW}\) (R5), and is sent to the
+instance of the configuration the replica computes for \(t\), which by
+Lemma~\ref{lem-schedule} is \(C(t)\).
+
+\emph{A re-proposal.} It reuses a slot first proposed under the same
+condition, and the replica's schedule has only been extended since, at
+slots that do not affect \(C(t)\) by Lemma~\ref{lem-schedule}; pruning
+removes only configurations whose slots are all below
+\(\mathit{slot\_out}\).
+
+\emph{A no-op from} flush. It is proposed for a slot between
+\(\mathit{slot\_out}\) and the first slot of the next configuration, to
+the instance of \(C(\mathit{slot\_out})\), which owns every such slot.
+
+\emph{A forwarded proposal, or one recovered by} pmax. Forwarding stays
+within an instance, and \emph{pmax} returns only pvalues accepted within
+the instance, which arrived there by one of the first three ways.
+
+A joining replica proposes nothing until it installs a snapshot, which
+gives it the schedule. So every decision for \(t\) is made by the
+instance of \(C(t)\), and Corollary~\ref{cor-s1}, within that instance,
+gives a single command.
+\end{proof}
+
+The window is necessary as well as sufficient. Under the feature
+\texttt{replica-reconfigure-at-once}, a reconfiguration decided at \(s\)
+owns slots from \(s + 1\). The test
+\texttt{two\_configurations\_never\_decide\_one\_slot} holds back one
+decision so that a proposal for \(s + 1\) is in flight to the old
+configuration's leader when the reconfiguration is applied. With the
+window, the old configuration owns \(s + 1\) and the schedule is
+harmless. Under the feature, both instances decide \(s + 1\), one
+replica applies 7 there and another 50, and the test fails. The
+repository's safety guard runs this mutation and requires the failure.
+
+Retirement does not threaten safety. A retired instance decides nothing
+further, and its slots were all decided before it retired (RC4). A lost
+retirement brings back an instance whose slots are all decided, which,
+by Theorem~\ref{thm-single-owner}, receives no new proposal, and which
+retires again.
+
+\subsection{Messages for an unknown epoch}\label{sec-reconfig-unknown}
+
+A process can receive a message tagged with an epoch it holds no
+instance for, either because it has not yet applied the reconfiguration
+that creates it or because it has retired it. In the first case it drops
+the message with a note. Every message that matters is retried by its
+sender, by the Synod retransmission or by the replica's sweep, so the
+drop delays and does not lose. The second case is the subject of
+Section~\ref{sec-reconfig-retired}.
+
+\section{Liveness}\label{sec-reconfig-liveness}
+
+The design as first proposed was safe, and four seeded tests showed that
+it was not live. Each crashed the old configuration's leader inside the
+window, and each found a different way for the new configuration never
+to take effect. The four mechanisms below were added in response, and
+each has a test that fails without it.
+
+\subsection{Filling the window}\label{sec-reconfig-flush}
+
+The new configuration takes effect only when every slot from \(s + 1\)
+to \(s + \mathit{WINDOW} - 1\) is decided, and a quiet system may never
+decide them. The replica colocated with the active leader of the
+configuration owning \(\mathit{slot\_out}\) therefore proposes a no-op
+for each slot in the window that holds no proposal and no decision. The
+first version did so only when it applied the reconfiguration. A leader
+that crashed inside the window then left the slots empty, the next
+leader of the old configuration never filled them, and the new
+configuration waited for ever. The flush now runs on every sweep, by
+whichever replica's leader is active. A no-op takes a slot and no
+position, and at most \(\mathit{WINDOW} - 1\) are proposed per
+reconfiguration in a quiet run.
+
+\subsection{Answering in a retired
+configuration}\label{sec-reconfig-retired}
+
+Retirement requires \(f + 1\) members to hold every decision of the old
+configuration, so up to \(f\) may still lag. A lagging member that
+missed the decision of the reconfiguration itself knows no other
+configuration, and once enough members have retired the old one, every
+message it sends is dropped as belonging to an unknown epoch. A replica
+therefore answers a request that arrives in a configuration it has
+retired, whether a re-proposal or a catch-up, with the decisions it
+still holds from the slot named, or with a snapshot, which carries the
+schedule. It answers through the tomb link, tagged with the retired
+epoch, because the laggard's instance for that epoch is the only part of
+it that can receive. Heartbeats and progress reports are not requests
+and are dropped. The cost is bounded by the laggard's retry rate and
+ends when it catches up.
+
+\subsection{Asking on a gap}\label{asking-on-a-gap}
+
+A lagging member must also ask. In one seeded schedule the old leader
+crashed at the instant it applied the reconfiguration, and the session
+ending took the decision for that slot on its way to one member. That
+member held the no-ops decided above it and had no proposal of its own
+to propose again. Within one configuration the next leader's phase one
+would have recovered the slot; once the configuration was retired
+everywhere else, nothing would. The replica therefore asks a peer
+whenever it holds a decision above a slot it has not heard decided
+(Algorithm~\ref{alg-replica-sweep}), and the request reaches the answer
+above.
+
+\subsection{Retiring by a later
+watermark}\label{retiring-by-a-later-watermark}
+
+A member that crashed inside the window recovers its instance for the
+old configuration. The other members have retired that configuration and
+no longer report their progress to it, so its own watermark never
+reaches the end of its slots, and the recovered member would hold the
+instance for ever. A later configuration's watermark is as good evidence
+as the old one's: if \(f + 1\) members of the new configuration have
+applied past the old configuration's last slot, then the old
+configuration's decisions are held by them. The retirement condition
+therefore accepts the highest watermark of any instance the process
+holds.
+
+The condition protects a laggard of the old configuration, which
+addresses only the old configuration's members. Every member that
+retires the old configuration has, by the first half of the condition,
+applied all of its slots, and it answers a laggard's request through the
+tomb link. A laggard therefore catches up provided at least one member
+of the old configuration that has retired it remains correct and
+reachable. Either watermark ensures that enough processes hold the
+decisions for the old configuration's records to be released; neither
+ensures more than that.
+
+\section{Joining and leaving}\label{sec-reconfig-members}
+
+A joining process is started with the configuration it joins. It holds
+an instance for that configuration and an empty schedule, and on each
+sweep asks the configuration's members for a catch-up from slot 1 until
+it installs a snapshot, which carries the schedule. From then on it is
+an ordinary member. Its acceptor is fresh, in a fresh instance, so it
+may vote at once: it has nothing to forget. A joiner started before the
+reconfiguration is decided sends messages for an epoch nobody yet knows;
+they are dropped and retried until the members apply the
+reconfiguration.
+
+A process omitted from a new configuration keeps serving the old one
+until the old one retires, because removing it earlier would shrink the
+old configuration's majority while that configuration still decides
+slots. Once it holds no instance and the configuration owning its
+\(\mathit{slot\_out}\) omits it, it indicates \(\textit{Left}\), the end
+of its membership scope, and applies nothing further.
+
+\section{Limits}\label{sec-reconfig-limits}
+
+Deciding a reconfiguration requires a majority of the configuration
+being changed. A configuration that has already lost its majority cannot
+be reconfigured by this mechanism, and the module states this rather
+than offering a recovery that would need an external authority.
+
+The window is fixed for the life of the system. Changing it at run time
+would require the reconfiguration argument to account for two windows at
+once.
+
+During the window, a pair of processes may run two Synod instances, each
+with its own session link and leader detector, over one transport
+session. The send-rate test covers a run with several reconfigurations
+and shows the overlap is bounded by the window and by retirement.
+
+\section{Alternatives considered}\label{sec-reconfig-alternatives}
+
+\emph{One Synod instance whose acceptor set depends on the slot.}
+Ballots, the watermark and the storage handshake would all need a
+configuration dimension, and safety would rest on a quorum-intersection
+argument the source does not make. One instance per configuration keeps
+each instance exactly the protocol of Chapter~\ref{sec-synod}.
+
+\emph{Joint consensus}, as in Raft (\citeproc{ref-ongaro2014}{Ongaro and
+Ousterhout 2014}), decides under the union of the old and new
+configurations during a transition. It allows a change to take effect at
+once, without a window, at the cost of a departure from the source and
+of quorums that span two configurations.
+
+\emph{An external configuration master}, as in Vertical Paxos
+(\citeproc{ref-lamport2009vertical}{Lamport et al. 2009}), moves the
+decision about membership outside the replicated log. It can reconfigure
+a system that has lost its majority, which this mechanism cannot, but it
+introduces a second service whose own fault tolerance must be argued.
+
+\emph{The survey's own configuration of leaders only.} It cannot replace
+a dead acceptor, which is the reason for the change.
+
+\part{Assessment}
+
+\chapter{Resources}\label{sec-resources}
+
+Cachin, Guerraoui and Rodrigues present their algorithms as
+transcriptions that inherit the book's omissions, and the book omits
+garbage collection. The repository distinguishes a \emph{transcription},
+which renders an algorithm faithfully enough to read against its page,
+from an \emph{implementation}, which keeps the same guarantees while
+consuming resources bounded by something other than the length of the
+run (\citeproc{ref-recon-bounded}{\emph{Bounded Space} 2026}). Both
+Multi-Paxos modules are implementations. This chapter states their
+bounds and the measurements behind them.
+
+\section{The rule}\label{the-rule}
+
+State is bounded by membership, by a window of slots, or by a configured
+capacity, and never by the number of commands handled. The same rule
+applies to work: a periodic task whose cost grows with everything ever
+sent is unbounded even if each item is small.
+
+Two kinds of test enforce the rule for each implementation. One runs a
+growing number of commands and asserts that state does not grow with
+them. The other runs successive windows of time after the work has
+finished and asserts that the last window's send rate is no higher than
+the first's. The second exists because the first was not enough: seven
+modules with bounded state once shipped with a send rate that grew
+linearly in time.
+
+\section{Memory}\label{sec-resources-memory}
+
+\begin{longtable}[]{@{}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.3333}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.3333}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.3333}}@{}}
+\caption{Memory bounds.}\label{tbl-memory}\tabularnewline
+\toprule\noalign{}
+\begin{minipage}[b]{\linewidth}\raggedright
+State
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Bound
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Released by
+\end{minipage} \\
+\midrule\noalign{}
+\endfirsthead
+\toprule\noalign{}
+\begin{minipage}[b]{\linewidth}\raggedright
+State
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Bound
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Released by
+\end{minipage} \\
+\midrule\noalign{}
+\endhead
+\bottomrule\noalign{}
+\endlastfoot
+acceptor's accepted pvalues & one per slot between the watermark and the
+frontier & collection (§4.2) \\
+leader's proposals and decided slots & one per slot over the same range
+& collection \\
+reports of progress & one per member & none needed \\
+scout & one, holding at most one pvalue per slot & adoption or
+preemption \\
+commanders & one per slot in flight & decision or ballot change \\
+replica's requests and proposals & the queue, and at most
+\(\mathit{WINDOW}\) proposals & proposal and decision \\
+replica's decisions and duplicate filter & \(\mathit{RETAIN}\) slots
+below \(\mathit{slot\_out}\) & the retention window \\
+Synod instances and schedule & the configurations still in use &
+retirement \\
+application state & the machine's own & the machine's snapshots \\
+\end{longtable}
+
+The bound on the acceptor and leader is conditional, and the condition
+is the source's. Collection needs \(f + 1\) of the \(2f + 1\) members to
+report their progress, so a run in which \(f\) members have crashed
+collects nothing and its state grows again. §4.2 says as much: ``no
+garbage collection could be done''. A test records that this stall is
+specified behaviour.
+
+The log machine is exempt from the bound on application state. A log
+grows with what is appended to it; that is its data. Every other machine
+is bounded by its snapshots.
+
+\section{Disk}\label{sec-resources-disk}
+
+On disk, each Synod instance holds the accepts between its watermark and
+the frontier, plus those retired by compactions within
+\(\delta_{\mathit{collect}}\), and one rewritten record. A replica whose
+machine takes snapshots holds its latest snapshot and at most
+\(\mathit{SNAPSHOT\_EVERY}\) applied entries after it, plus what was
+retired within \(\delta_{\mathit{collect}}\). The disk bound carries one
+more condition than the memory bound: the process must run for
+\(\delta_{\mathit{collect}}\) after a compaction for the retired entries
+to be removed, since a stopped process removes nothing.
+
+The write costs are measured. An accept costs one appended entry and no
+rewrite. An applied command costs one appended entry, net of the
+consensus core beneath. A watermark advance costs one compaction per
+process, and an idle run costs nothing. A machine that takes snapshots
+compacts once per snapshot interval.
+
+\section{Messages}\label{sec-resources-messages}
+
+The repository asks of each implementation in its real-world set that it
+send the messages the algorithm needs and no more, and tests the count
+against the algorithm rather than only checking that the run terminates.
+
+\begin{longtable}[]{@{}
+  >{\raggedright\arraybackslash}p{(\linewidth - 2\tabcolsep) * \real{0.5000}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 2\tabcolsep) * \real{0.5000}}@{}}
+\caption{Message costs.}\label{tbl-messages}\tabularnewline
+\toprule\noalign{}
+\begin{minipage}[b]{\linewidth}\raggedright
+Work
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Messages per process, \(n\) acceptors
+\end{minipage} \\
+\midrule\noalign{}
+\endfirsthead
+\toprule\noalign{}
+\begin{minipage}[b]{\linewidth}\raggedright
+Work
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Messages per process, \(n\) acceptors
+\end{minipage} \\
+\midrule\noalign{}
+\endhead
+\bottomrule\noalign{}
+\endlastfoot
+phase two, per command & one \(\textit{P2a}\) and one \(\textit{P2b}\)
+per acceptor, one \(\textit{Decision}\) to every other member \\
+phase one, per change of leader & one \(\textit{P1a}\) and one
+\(\textit{P1b}\) per acceptor, independent of the commands that
+follow \\
+reconfiguration & phase one in the new instance, and at most
+\(\mathit{WINDOW} - 1\) no-ops in a quiet run \\
+idle & heartbeats of \(\Omega\) and periodic progress reports, at a rate
+independent of the run's length \\
+\end{longtable}
+
+The retransmission sweep visits the outstanding \(\textit{waitfor}\)
+sets. Each is bounded by membership, but their number grows with the
+slots proposed and not yet decided, so one sweep costs membership times
+the slots in flight. A decision retires its commander, so once the work
+completes the sweep is empty. Nothing resends history.
+
+\section{Snapshot size}\label{sec-resources-snapshots}
+
+A snapshot is one message. For a bounded machine it is small. For the
+log machine it is the whole sequence, sent only to a replica that has
+fallen behind the retention window. The repository's roadmap records
+measuring this as further work, and limiting it beyond that.
+
+\chapter{Evidence}\label{sec-evidence}
+
+The proofs of Part II establish the protocol's properties for the
+algorithm as written in this document. The code is a separate object,
+and the repository's standard of evidence for it is the deterministic
+simulator. This chapter describes that standard, the checks that guard
+it against tests that pass for the wrong reason, and the place of each
+property in the suites.
+
+\section{The simulator}\label{sec-evidence-sim}
+
+The simulator in \texttt{recon-sim} runs every process of a system in
+one address space under a virtual clock and a seeded random number
+generator. Its network is a priority queue of scheduled deliveries. Each
+run draws latency, loss, duplication and reordering from the seed, and a
+test may partition processes, break sessions, crash, restart or suspend
+processes, and inject storage faults: a crash in the middle of a write,
+with the seed deciding whether the write landed; the loss of a
+compaction within the collection delay; and the loss of every write. A
+failing run is reproduced from its seed, and a scenario can be shrunk to
+a minimal failing schedule.
+
+Properties are asserted over the trace of a run, not over the state of
+the processes. This choice is forced by §4.1: an acceptor overwrites the
+record of a choice while the choice stands, so a checker reading
+acceptor state cannot see what was chosen. The Synod suite's checker
+therefore reads what was sent and what was indicated, and checks A1, A4
+and C1 from the messages and S1 from the decisions.
+
+\section{Tests that pass for the wrong
+reason}\label{sec-evidence-vacuity}
+
+The repository has learned, by finding each case, that a test can pass
+while proving nothing. Its conventions now guard against several kinds.
+
+\emph{Vacuity.} An absence-of-violation property is satisfied by a
+protocol that does nothing. Every property test asserts that the work it
+checks happened: that a decision was made, that a fault was injected
+before the step that depends on it, that a quiet window was not quiet
+because the simulator's step budget ran out.
+
+\emph{Redundant recovery.} A restarted process can be rebuilt by its own
+storage, by its peers, or by retransmissions in flight at the crash. A
+durability test that leaves the network up cannot say which mechanism it
+exercised. Durability tests crash a process, drain its in-flight
+traffic, partition it, and only then restart it.
+
+\emph{Sequencing by duration.} A test that waits a guessed duration for
+a state depends on the latency configuration without saying so. Tests
+sequence by event: they step the simulator one event at a time, or
+dispatch everything due at the current instant without advancing the
+clock.
+
+\section{Breaking what a test protects}\label{sec-evidence-mutation}
+
+The strongest check is to remove the mechanism a test claims to protect
+and require the test to fail. The repository runs two such audits
+outside its ordinary build, because each rebuilds the crate under a
+feature and runs the suites again.
+
+The \emph{durability audit} discards every write on restart, and
+requires each registered test to fail. A test that still passes was
+reading the network, not the disk. Thirty-nine tests are registered,
+among them the Multi-Paxos tests that restart a process and the
+reconfiguration tests that restart a member inside or after the window.
+
+The \emph{safety audit} removes one clause of the algorithm under a
+feature and requires each test registered against that clause to fail.
+
+\begin{longtable}[]{@{}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.3333}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.3333}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.3333}}@{}}
+\caption{Safety mutations.}\label{tbl-mutations}\tabularnewline
+\toprule\noalign{}
+\begin{minipage}[b]{\linewidth}\raggedright
+Feature
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Clause removed
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Registered tests
+\end{minipage} \\
+\midrule\noalign{}
+\endfirsthead
+\toprule\noalign{}
+\begin{minipage}[b]{\linewidth}\raggedright
+Feature
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Clause removed
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Registered tests
+\end{minipage} \\
+\midrule\noalign{}
+\endhead
+\bottomrule\noalign{}
+\endlastfoot
+\texttt{synod-ignore-pmax} & the leader proposes \(\mathit{pmax}\) after
+adoption & 8, including a sweep of seeds \\
+\texttt{synod-accept-below-promise} & the acceptor's guard
+\(b \geq \mathit{ballot\_num}\) & 2 \\
+\texttt{synod-skip-collected} & both skips below the watermark & 2 \\
+\texttt{synod-vote-before-answered} & the wait for every member in the
+storage handshake & 1 \\
+\texttt{synod-rerun-forgets-commanded} & the overlay of
+\(\mathit{commanded}\) when phase one reruns under the same ballot &
+1 \\
+\texttt{replica-reconfigure-at-once} & the window between a
+reconfiguration and its effect & 1 \\
+\end{longtable}
+
+The mutation \texttt{synod-rerun-forgets-commanded} has a different
+history from the others. The defect it guards against, described in
+Section~\ref{sec-synod-open-rerun}, was found by writing the proof of
+agreement, not by the audit: the code then contained no clause
+protecting C1 across a rerun of phase one, so no mutation could remove
+it. This is the limit of mutation as evidence. It shows that each clause
+present is necessary, and says nothing about a clause that is absent. A
+proof attempt asks the complementary question, what each step of the
+argument needs, and the two methods found different things.
+
+\section{The suites}\label{sec-evidence-suites}
+
+\begin{longtable}[]{@{}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.3333}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.3333}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.3333}}@{}}
+\caption{The Multi-Paxos suites, with the repair of
+Section~\ref{sec-synod-open-rerun}
+applied.}\label{tbl-suites}\tabularnewline
+\toprule\noalign{}
+\begin{minipage}[b]{\linewidth}\raggedright
+Suite
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Tests
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Covers
+\end{minipage} \\
+\midrule\noalign{}
+\endfirsthead
+\toprule\noalign{}
+\begin{minipage}[b]{\linewidth}\raggedright
+Suite
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Tests
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Covers
+\end{minipage} \\
+\midrule\noalign{}
+\endhead
+\bottomrule\noalign{}
+\endlastfoot
+\texttt{multi\_paxos\_synod} & 77 & S1 to S4; the departures;
+retransmission; collection; durability and the handshake; message and
+write costs \\
+\texttt{multi\_paxos\_replica} & 47 & R1 to R5; duplicates; positions;
+re-proposal; catch-up; snapshots; recovery; the window's safety
+argument \\
+\texttt{multi\_paxos\_reconfiguration} & 21 & RC1 to RC5; the four
+liveness mechanisms; joining and leaving; restart inside the window;
+cost and send rate \\
+\end{longtable}
+
+Every property in this document names the scope under which it holds,
+and every scope whose end the protocol observes has at least one test in
+which the simulator drives that end: a session ending, a crash and
+recovery, a lost write, a lost compaction, and a member leaving.
+
+\bookmarksetup{startatroot}
+
+\chapter*{References}\label{references}
+\addcontentsline{toc}{chapter}{References}
+
+\markboth{References}{References}
+
+\protect\phantomsection\label{refs}
+\begin{CSLReferences}{1}{1}
+\bibitem[\citeproctext]{ref-alagappan2018}
+Alagappan, Ramnatthan, Aishwarya Ganesan, Eric Liu, Andrea C.
+Arpaci-Dusseau, and Remzi H. Arpaci-Dusseau. 2018. {``Protocol-Aware
+Recovery for Consensus-Based Storage.''} \emph{Proceedings of the 16th
+USENIX Conference on File and Storage Technologies (FAST '18)}.
+
+\bibitem[\citeproctext]{ref-recon-bounded}
+\emph{Bounded Space}. 2026. \texttt{docs/bounded-space.md} in this
+repository.
+
+\bibitem[\citeproctext]{ref-cachin2011}
+Cachin, Christian, Rachid Guerraoui, and Luís Rodrigues. 2011.
+\emph{Introduction to Reliable and Secure Distributed Programming}. 2nd
+ed. Springer. \url{https://doi.org/10.1007/978-3-642-15260-3}.
+
+\bibitem[\citeproctext]{ref-chandra1996}
+Chandra, Tushar Deepak, Vassos Hadzilacos, and Sam Toueg. 1996. {``The
+Weakest Failure Detector for Solving Consensus.''} \emph{Journal of the
+ACM} 43 (4): 685--722.
+
+\bibitem[\citeproctext]{ref-chandra2007}
+Chandra, Tushar D., Robert Griesemer, and Joshua Redstone. 2007.
+{``Paxos Made Live: An Engineering Perspective.''} \emph{Proceedings of
+the 26th Annual ACM Symposium on Principles of Distributed Computing
+(PODC '07)}, 398--407. \url{https://doi.org/10.1145/1281100.1281103}.
+
+\bibitem[\citeproctext]{ref-fischer1985}
+Fischer, Michael J., Nancy A. Lynch, and Michael S. Paterson. 1985.
+{``Impossibility of Distributed Consensus with One Faulty Process.''}
+\emph{Journal of the ACM} 32 (2): 374--82.
+
+\bibitem[\citeproctext]{ref-recon-conditional}
+\emph{Guarantees Are Conditional}. 2026.
+\texttt{docs/conditional-guarantees.md} in this repository.
+
+\bibitem[\citeproctext]{ref-lamport1998}
+Lamport, Leslie. 1998. {``The Part-Time Parliament.''} \emph{ACM
+Transactions on Computer Systems} 16 (2): 133--69.
+\url{https://doi.org/10.1145/279227.279229}.
+
+\bibitem[\citeproctext]{ref-lamport2001}
+Lamport, Leslie. 2001. {``Paxos Made Simple.''} \emph{ACM SIGACT News}
+32 (4).
+
+\bibitem[\citeproctext]{ref-lamport2009vertical}
+Lamport, Leslie, Dahlia Malkhi, and Lidong Zhou. 2009. {``Vertical
+{Paxos} and Primary-Backup Replication.''} \emph{Proceedings of the 28th
+ACM Symposium on Principles of Distributed Computing (PODC '09)}.
+
+\bibitem[\citeproctext]{ref-lamport2004cheap}
+Lamport, Leslie, and Mike Massa. 2004. {``Cheap {Paxos}.''}
+\emph{Proceedings of the International Conference on Dependable Systems
+and Networks (DSN 2004)}.
+
+\bibitem[\citeproctext]{ref-liu2019}
+Liu, Yanhong A., Saksham Chand, and Scott D. Stoller. 2019.
+{``Moderately Complex {Paxos} Made Simple.''} \emph{Proceedings of the
+21st International Symposium on Principles and Practice of Declarative
+Programming (PPDP '19)}, 1--15.
+\url{https://doi.org/10.1145/3354166.3354180}.
+
+\bibitem[\citeproctext]{ref-ongaro2014}
+Ongaro, Diego, and John Ousterhout. 2014. {``In Search of an
+Understandable Consensus Algorithm.''} \emph{Proceedings of the 2014
+USENIX Annual Technical Conference (USENIX ATC '14)}.
+
+\bibitem[\citeproctext]{ref-recon-postmortem}
+\emph{Post-Mortem of the First Attempt}. 2026.
+\texttt{docs/postmortem.md} in this repository.
+
+\bibitem[\citeproctext]{ref-recon-scopes}
+\emph{Scope-Annotated Modules}. 2026.
+\texttt{docs/scope-annotated-modules.md} in this repository.
+
+\bibitem[\citeproctext]{ref-vanrenesse2011}
+{van Renesse, Robbert}. 2011. \emph{Paxos Made Moderately Complex}.
+Cornell University.
+
+\bibitem[\citeproctext]{ref-vanrenesse2015}
+{van Renesse, Robbert, and Deniz Altinbuken}. 2015. {``Paxos Made
+Moderately Complex.''} \emph{ACM Computing Surveys} 47 (3): 1--36.
+\url{https://doi.org/10.1145/2673577}.
+
+\end{CSLReferences}
+
+\cleardoublepage
+\phantomsection
+\addcontentsline{toc}{part}{Appendices}
+\appendix
+
+\chapter{Register of decisions}\label{sec-decisions}
+
+This appendix lists every decision that separates the implementation
+from its source, or that chose between alternatives the source leaves
+open. Each entry gives the decision, the reason, the alternative
+considered, and where the body of the document discusses it.
+
+\section{The model}\label{the-model}
+
+\textbf{Run over a session link, not a fair-loss link.} A deployment's
+transport already retransmits within a session and reports the end of
+one. The protocol resends on the establishment of a session, and a
+periodic sweep is a backstop. \emph{Alternative:} the book's stubborn
+link, which retransmits everything for ever and whose state grows with
+the messages sent. Section~\ref{sec-links}.
+
+\textbf{Classify a process that loses an acknowledged write as faulty,
+and detect it.} §4.3 classifies a process that recovers from disk as
+slow; a process that does not is outside that classification, and the
+protocol cannot make it safe by any local rule. \emph{Alternative:} the
+learner rule of \emph{Paxos Made Live}, which a recorded schedule
+defeats. Section~\ref{sec-durability-lost}.
+
+\textbf{Defer the removal of retired entries.} Disk firmware can persist
+a deletion and lose the record that made it safe. \emph{Alternative:}
+delete in the compaction itself, under which a lost compaction leaves a
+state the process never held. Section~\ref{sec-defensive-compaction}.
+
+\section{The Synod protocol}\label{the-synod-protocol}
+
+\textbf{Colocate acceptor and leader in one protocol; make scouts and
+commanders fields.} Neither role has a vocabulary the other lacks.
+\emph{Alternative:} child protocols, which would add wrapping without
+information. Section~\ref{sec-synod-structure}.
+
+\textbf{A \(\textit{P2b}\) names its slot.} Without threads, the slot is
+the only way to route a reply to its commander. No guarantee changes.
+Section~\ref{sec-synod-departures}.
+
+\textbf{Discard a reply below the current attempt's ballot.} A field
+receives late replies a thread would not; reading them as preemptions
+stranded a leader. Section~\ref{sec-synod-stale}.
+
+\textbf{Accept under \(b \geq \mathit{ballot\_num}\).} The survey's
+equality composes with its commander only if phase one always reaches an
+acceptor before phase two, which a session ending can prevent. The
+condition is the 2011 report's and Liu, Chand and Stoller's repair.
+Safety is unaffected (Lemma~\ref{lem-acceptor-monotone}).
+Section~\ref{sec-synod-accept-geq}.
+
+\textbf{Obtain liveness from \(\Omega\).} A leader runs phase one only
+while trusted. \emph{Alternative:} §3's pinging with an adaptive
+timeout, which lets any correct leader win a race. \(\Omega\) is the
+stronger assumption and ends the duel; its cost is that an untrusted
+correct process never leads.
+
+\textbf{Forward a proposal to the trusted leader, at most once.} By
+§4.4. Delivery of a proposal then depends on the detector, and the
+replica's re-proposal recovers a lost one.
+Section~\ref{sec-synod-colocation}.
+
+\textbf{Answer a re-proposal for a decided slot, from the decision.} A
+decision is announced once, and a process that missed it has no other
+source. The answer names the decided command and never the leader's own
+proposal, which may be stale. Section~\ref{sec-synod-colocation}.
+
+\textbf{Restart phase one after \(\delta_{\mathit{escalate}}\), under
+the same ballot, keeping what the ballot has commanded.} Repairs a lost
+\(\textit{P1a}\) and a lost preemption. A rerun adopts the ballot a
+second time, so the leader keeps the commands it has sent under the
+ballot and lays them over \(\mathit{pmax}\); without that, a rerun could
+command a second value for a slot and break agreement.
+\emph{Alternative:} a fresh ballot on every escalation, which discards
+accepted work and costs a durable write.
+Section~\ref{sec-synod-open-rerun}.
+
+\textbf{Resend at a threshold between a round trip and the escalation.}
+Resending on every sweep cost 3.6 times the necessary messages.
+Section~\ref{sec-synod-retransmission}.
+
+\textbf{Apply both reductions of §4.} One pvalue per slot (§4.1), and
+collection below a watermark (§4.2), with the skip enforced at adoption
+and at proposal. Section~\ref{sec-synod-collection}.
+
+\textbf{Carry each process's write count on every message about its
+state, and wait for every member on recovery.} The only witness to a
+lost write may be a single leader outside any majority.
+\emph{Alternative:} wait for a majority, which can miss that witness.
+Section~\ref{sec-durability-lost}.
+
+\section{The replica}\label{the-replica}
+
+\textbf{Take the application state as a type parameter.} The survey's
+replica takes an initial state; an earlier version of this module
+replaced it with the ordered log, and that departure is withdrawn.
+
+\textbf{Filter duplicates within a retention window measured in slots.}
+§4.2 permits a bounded filter; the watermark cannot bound it.
+Section~\ref{sec-replica-duplicates}.
+
+\textbf{Propose again for the same slot after
+\(\delta_{\mathit{repropose}}\).} Liu, Chand and Stoller's fourth
+violation. \emph{Alternative:} propose into a new slot, which leaves the
+old slot unfilled. Section~\ref{sec-replica-repropose}.
+
+\textbf{Scope request identifiers by the incarnation.} A counter that
+restarts after a crash would mint identifiers a peer's duplicate filter
+has seen. Section~\ref{sec-durability-cid}.
+
+\textbf{Take snapshots as compactions; install them as writes.} A
+snapshot of one's own state is safe to lose; an installed snapshot is
+revealed by the next progress report and must survive.
+Section~\ref{sec-replica-snapshots}.
+
+\textbf{Report \(\textit{Installed}\), or replay, after a snapshot.}
+Continuing silently from a later position would conceal the end of the
+guarantee that every position is reported.
+
+\section{Reconfiguration}\label{reconfiguration}
+
+\textbf{A configuration is an epoch and a set of colocated members.}
+\emph{Alternative:} the survey's configuration of leaders with fixed
+acceptors, which cannot replace a dead acceptor.
+
+\textbf{One Synod instance per configuration, with the epoch on the
+wire.} \emph{Alternative:} one instance with a slot-dependent acceptor
+set. Section~\ref{sec-reconfig-alternatives}.
+
+\textbf{Rely on the window for safety.} No new guard is needed beyond
+R5. Section~\ref{sec-reconfig-safety}.
+
+\textbf{Flush the window with no-ops on every sweep, by the active
+leader.} A quiet system may otherwise never decide the window's slots,
+and the leader that applied the reconfiguration may crash.
+Section~\ref{sec-reconfig-flush}.
+
+\textbf{Retire a configuration once its slots are applied and a
+watermark, its own or a later one's, has passed them.}
+Section~\ref{sec-reconfig-retired}.
+
+\textbf{Answer laggards in a retired configuration through a link of the
+replica's own.} Section~\ref{sec-reconfig-retired}.
+
+\textbf{Ask a peer on a gap.} Section~\ref{sec-reconfig-liveness}.
+
+\textbf{Keep a removed member serving until its configuration retires.}
+Removing it earlier would shrink the old configuration's majority while
+that configuration still decides. Section~\ref{sec-reconfig-members}.
+
+\textbf{Do not support reconfiguring a configuration that has lost its
+majority, or changing the window.} Section~\ref{sec-reconfig-limits}.
+
+\chapter{Notation}\label{sec-notation}
+
+\begin{longtable}[]{@{}
+  >{\raggedright\arraybackslash}p{(\linewidth - 2\tabcolsep) * \real{0.5000}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 2\tabcolsep) * \real{0.5000}}@{}}
+\caption{Notation.}\label{tbl-notation}\tabularnewline
+\toprule\noalign{}
+\begin{minipage}[b]{\linewidth}\raggedright
+Symbol
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Meaning
+\end{minipage} \\
+\midrule\noalign{}
+\endfirsthead
+\toprule\noalign{}
+\begin{minipage}[b]{\linewidth}\raggedright
+Symbol
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Meaning
+\end{minipage} \\
+\midrule\noalign{}
+\endhead
+\bottomrule\noalign{}
+\endlastfoot
+\(\Pi\) & the set of processes \\
+\(A\) & the acceptors of one Synod instance: the members of one
+configuration \\
+\(C = (e, M)\) & a configuration, with epoch \(e\) and members \(M\) \\
+\(C(t)\) & the configuration owning slot \(t\) \\
+\(f\) & the number of faulty members a configuration of \(2f + 1\)
+tolerates \\
+\(\Omega\) & the eventual leader detector \\
+\(s, t\) & slots \\
+\(b = (r, \lambda)\) & a ballot: a round and a leader, ordered
+lexicographically \\
+\(\langle b, s, c \rangle\) & a pvalue: a ballot, a slot and a
+command \\
+\(c = \langle \kappa, \mathit{cid}, \mathit{op} \rangle\) & a command:
+submitter, request identifier, operation \\
+\(\mathit{cid} = (\mathit{incarnation}, \mathit{seq})\) & a request
+identifier \\
+\(\mathit{pmax}\) & the map from slot to the command of the
+highest-ballot pvalue reported for it \\
+\(x \lhd y\) & \(y\), together with the elements of \(x\) for slots
+\(y\) does not mention \\
+\(\mathit{slot\_in}\), \(\mathit{slot\_out}\) & the next slot a replica
+proposes for, and the next it applies \\
+\(\mathit{WINDOW}\) & the distance between a reconfiguration's slot and
+its first slot; 8 \\
+\(\mathit{RETAIN}\) & the slots of decisions a replica keeps for its
+duplicate filter; 64 \\
+\(\mathit{SNAPSHOT\_EVERY}\) & applied entries between snapshots; 32 \\
+\(\delta_{\mathit{escalate}}\), \(\delta_{\mathit{resend}}\) & the
+Synod's restart and resend thresholds \\
+\(\delta_{\mathit{repropose}}\) & the replica's re-proposal threshold \\
+\(\delta_{\mathit{collect}}\) & the delay before retired entries are
+removed from disk \\
+\(P[S]\) & property \(P\) holds over every interval of scope \(S\) \\
+\end{longtable}
+
+In pseudocode, \textbf{upon event}
+\(\langle \mathit{x}, \textit{E} \mid \ldots \rangle\) names an event
+from module instance \(x\); \textbf{upon event}
+\(\langle \textit{M} \mid \ldots \rangle\) \textbf{from} \(q\) names the
+delivery of message \(M\) from process \(q\); \textbf{trigger} emits an
+indication or a request; \emph{write}, \emph{append} and \emph{compact}
+are the storage operations of Section~\ref{sec-storage}, and ▷
+introduces a comment.
+
+
+\backmatter
+
+
+\end{document}

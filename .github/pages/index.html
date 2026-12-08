@@ -1,7 +1,7 @@
 <!doctype html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>recon — API documentation</title>
+<title>recon — API documentation and the Multi-Paxos book</title>
 <style>
   :root {
     --bg: #ffffff; --fg: #1b1b1b; --muted: #5a5a5a; --rule: #e3e3e3; --link: #0b5cad;
@@ -24,6 +24,7 @@
   .name { font-weight: 600; font-size: 1.05rem; }
   .name code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
   .what { color: var(--muted); margin: .3rem 0 0; }
+  h2 { font-size: 1.15rem; margin: 2.5rem 0 .5rem; }
   footer { color: var(--muted); margin-top: 3rem; font-size: .9rem; }
 </style>
 
@@ -62,8 +63,17 @@
   </li>
 </ul>
 
+<h2>The Multi-Paxos book</h2>
+<p>
+  The Multi-Paxos implementation as built, in the manner of Cachin, Guerraoui &amp; Rodrigues: the
+  model, each module's specification, algorithm and correctness argument, reconfiguration, and a
+  register of every decision taken against the source.
+  <a href="book/index.html">Read it online</a> or <a href="book/multi-paxos.pdf">download the PDF</a>.
+</p>
+
 <footer>
-  Built from <code>master</code> by <code>cargo doc</code>. The prose that these modules are written
+  Built from <code>master</code> by <code>cargo doc</code> and Quarto. Released versions, once there
+  are any, are documented on <a href="https://docs.rs">docs.rs</a>. The prose that these modules are written
   against — on bounded space, on conditional guarantees, and the post-mortem that set the ordering —
   lives in <a href="https://github.com/cmsd2/recon">the repository</a>.
 </footer>

@@ -1,0 +1,109 @@
+/*-- scss:defaults --*/
+
+$font-family-sans-serif: "Latin Modern Roman", "CMU Serif", "Computer Modern", Georgia, serif;
+$font-family-monospace: "Latin Modern Mono", "CMU Typewriter Text", Menlo, monospace;
+$font-size-root: 18px;
+$line-height-base: 1.45;
+$body-color: #111;
+$link-color: #1a3a6b;
+$headings-font-weight: normal;
+$code-color: #111;
+$code-bg: transparent;
+$toc-color: #333;
+$sidebar-bg: #fbfbf8;
+$body-bg: #fffffc;
+
+/*-- scss:rules --*/
+
+body {
+  font-feature-settings: "kern", "liga";
+  text-rendering: optimizeLegibility;
+  hyphens: auto;
+}
+
+main p, main li {
+  text-align: justify;
+}
+
+main.content {
+  max-width: 44em;
+}
+
+h1, h2, h3, h4, .title, .subtitle {
+  font-family: "Latin Modern Roman", serif;
+  font-weight: bold;
+  border-bottom: none !important;
+}
+
+h1.title { font-size: 1.9rem; }
+h2 { font-size: 1.35rem; margin-top: 2.2rem; }
+h3 { font-size: 1.12rem; margin-top: 1.6rem; }
+h4 { font-size: 1rem; font-style: italic; font-weight: normal; }
+
+.chapter-number, .header-section-number { font-weight: bold; }
+
+a { text-decoration: none; }
+a:hover { text-decoration: underline; }
+
+/* Theorem-like environments, in the manner of amsthm: bold label, italic statement. */
+.theorem, .lemma, .corollary, .proposition {
+  font-style: italic;
+  margin: 1.1em 0;
+}
+.theorem .theorem-title, .lemma .theorem-title, .corollary .theorem-title,
+.proposition .theorem-title, .definition .theorem-title {
+  font-style: normal;
+  font-weight: bold;
+}
+.definition { margin: 1.1em 0; }
+.proof { margin: 0.6em 0 1.1em 0; }
+.proof .proof-title { font-style: italic; }
+
+/* Modules and algorithms: ruled boxes in the manner of Cachin, Guerraoui and Rodrigues. */
+figure.quarto-float-alg, figure.quarto-float-mod {
+  border-top: 1.2px solid #111;
+  border-bottom: 1.2px solid #111;
+  padding: 0 0 0.45em 0;
+  margin: 1.6em 0;
+  width: 100%;
+}
+figure.quarto-float-alg > div, figure.quarto-float-mod > div { width: 100%; }
+figcaption.quarto-float-alg, figcaption.quarto-float-mod {
+  text-align: left !important;
+  border-bottom: 0.6px solid #111;
+  padding: 0.3em 0 0.25em 0;
+  margin-bottom: 0.5em;
+  font-size: 0.95em !important;
+  color: #111 !important;
+}
+figure.quarto-float-alg .line-block, figure.quarto-float-mod .line-block {
+  text-align: left;
+  font-size: 0.93em;
+  line-height: 1.4;
+  margin: 0;
+}
+figure.quarto-float-mod p, figure.quarto-float-alg p { text-align: left; }
+
+/* Pre-formatted pseudocode quoted from a source. */
+pre, pre code {
+  font-family: "Latin Modern Mono", monospace;
+  font-size: 0.86em;
+  background: transparent;
+  border: none;
+}
+div.sourceCode { background: transparent; border: none; }
+
+table { font-size: 0.92em; }
+table th { font-weight: bold; }
+
+.figure-caption, figcaption { font-size: 0.92em; }
+
+.sidebar-title { font-weight: bold; }
+
+blockquote {
+  font-size: 0.96em;
+  color: #222;
+  border-left: none;
+  padding-left: 2em;
+  padding-right: 2em;
+}

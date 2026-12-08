@@ -1,0 +1,214 @@
+# Architecture {#sec-architecture}
+
+This chapter describes how the protocol is built: the form every protocol in the repository takes,
+the rules by which layers compose, and the particular stack, durable record and wire format that
+make up Multi-Paxos. The correctness arguments of Part II refer to the structure described here.
+
+## Protocols as event-driven state machines {#sec-sans-io}
+
+Every protocol in the repository implements one trait, `Protocol`, in the crate `recon-core`. A
+protocol is a synchronous state machine. It consumes events and emits effects, and it performs no
+input or output of its own: it never reads a clock, never draws ambient randomness, never opens a
+socket and never waits.
+
+The events are those of Cachin, Guerraoui and Rodrigues, with recovery made explicit:
+
+| Event | Handler | Corresponds to |
+|---|---|---|
+| a request from the layer above | `on_cmd` | **upon event** $\langle \textit{Request} \rangle$ |
+| a message from a peer | `on_msg` | **upon event** $\langle \textit{Deliver} \rangle$ from a link |
+| a timer expiring | `on_timer` | **upon event** $\langle \textit{Timeout} \rangle$ |
+| a scope boundary | `on_scope_event` | an indication from the layer below |
+| first start | `on_init` | **upon event** $\langle \textit{Init} \rangle$ |
+| start after a crash | `on_recovery` | **upon event** $\langle \textit{Recovery} \rangle$ |
+
+A handler acts on the world only through a context value, `Cx`, which offers five effects: send a
+message to a peer, indicate to the layer above, set a timer, write to the store, and read the
+current time or a seeded random number generator. A runtime that supplies these effects decides what
+they mean. The deterministic simulator in `recon-sim` supplies a virtual clock, a seeded generator
+and a simulated network; a deployment would supply a real clock and a transport.
+
+Two consequences follow, and the design depends on both. First, an execution is a function of its
+initial state and the sequence of events delivered to it, so the simulator reproduces any execution
+from a seed. Second, the protocol's code contains no interleaving: a handler runs to completion,
+and its effects are emitted in the order its text gives them. The durable-before-visible discipline
+of @sec-storage is therefore a property of each handler's text, which a reader can check.
+
+The repository adopted this structure, known as *sans-IO*, after a first attempt that bound its
+algorithms to an asynchronous runtime and never reached the algorithms at all [@recon-postmortem].
+
+## Composition {#sec-composition}
+
+A layer that uses another holds it as a typed field: a *child*. The parent hands requests to the
+child, the child's effects pass back through the parent, and the parent wraps the child's messages
+inside its own. There is no registry of layers and no lookup by name, so a stack wired incorrectly
+does not compile.
+
+A parent chooses one of two forms, according to whether it transforms its child's indications or
+passes them on. A forwarding parent uses `Cx::with_child`, and the child's indications reach the
+layer above unchanged. A transforming parent holds a `Child<P>` and calls `run`, which returns the
+child's indications to the parent for handling. Both replica and Synod are transforming parents.
+
+Timers do not participate in wrapping. A timer is an opaque handle issued by the runtime, and its
+expiry is offered to every layer; a layer that set a timer compares the handle before acting. This
+keeps a layer that sets no timer free of any declaration about timers, at the cost of a comparison
+that the type system does not enforce.
+
+Storage composes through *slots*. A parent that keeps durable state and composes a child that also
+keeps durable state names, by a `Slot`, the part of its own record in which the child's record
+lives. The child's write then becomes a read-modify-write of the parent's whole record: one write,
+not two. Two writes have an interval between them in which a crash may land; one write does not.
+
+## The Multi-Paxos stack {#sec-stack}
+
+@fig-stack shows the layers of one process. The application supplies a state machine `M`, and sees
+the replica through a port, `ReplicatedStateMachine`, which names requests to append a command, to
+reconfigure and to read, and the indications that report ordered commands and membership changes.
+
+```{dot}
+//| label: fig-stack
+//| fig-cap: "The layers of one process. Solid arrows carry requests downwards and indications upwards; dashed arrows carry messages to peers; the dotted line is the replica's ownership of the store. Each configuration the process serves has its own Synod instance, with its own leader detector Ω and session link. The tomb link answers processes that still speak a retired configuration."
+//| fig-width: 6.2
+digraph stack {
+  graph [rankdir=TB, fontname="Latin Modern Roman", fontsize=11, nodesep=0.45, ranksep=0.5];
+  node  [fontname="Latin Modern Roman", fontsize=11, shape=box, style="rounded", penwidth=0.9, margin="0.16,0.07"];
+  edge  [fontname="Latin Modern Roman", fontsize=9, penwidth=0.8, arrowsize=0.6, dir=both];
+
+  app     [label="Application: state machine M"];
+  replica [label="MultiPaxosReplica\nFigure 1 with schedule and snapshots"];
+  store   [label="Store\nrecord + sequence", shape=cylinder, style=""];
+
+  subgraph cluster_e1 {
+    label="Synod instance, epoch e"; fontsize=10; style="dashed"; penwidth=0.7; margin=12;
+    synod1 [label="MultiPaxosSynod\nacceptor + leader"];
+    omega1 [label="Ω"];
+    link1  [label="SessionLink"];
+    {rank=same; synod1; omega1}
+    synod1 -> omega1;
+    synod1 -> link1;
+    omega1 -> link1;
+  }
+
+  subgraph cluster_e2 {
+    label="Synod instance, epoch e + 1"; fontsize=10; style="dashed"; penwidth=0.7; margin=12;
+    synod2 [label="MultiPaxosSynod\nacceptor + leader"];
+    omega2 [label="Ω"];
+    link2  [label="SessionLink"];
+    {rank=same; synod2; omega2}
+    synod2 -> omega2;
+    synod2 -> link2;
+    omega2 -> link2;
+  }
+
+  tomb [label="tomb link"];
+  net  [label="transport: one session per peer", shape=plaintext];
+
+  app -> replica [xlabel="RSM port  "];
+  {rank=same; replica; store}
+  replica -> store [style=dotted, dir=none];
+  replica -> synod1;
+  replica -> synod2;
+  replica -> tomb;
+  link1 -> net [style=dashed];
+  link2 -> net [style=dashed];
+  tomb -> net [style=dashed];
+}
+```
+
+The replica implements Figure 1 of the survey. It assigns commands to slots, applies decided
+commands in slot order, and keeps the *schedule*: the list of configurations still in use, each with
+the first slot it owns. For each configuration of which the process is a member and which it still
+needs, the replica holds one Synod instance as a child, in a map keyed by epoch.
+
+A Synod instance implements Figures 4, 6 and 7 of the survey for one fixed set of acceptors. Under
+the colocation of §4.4, one protocol holds both the acceptor and the leader; the scout and the
+commanders are fields of the leader rather than separate processes (@sec-synod-structure). Each
+instance composes its own eventual leader detector and its own session link, so ballots, the
+collection watermark, the recovery handshake and the choice of leader are all per configuration.
+
+The replica also holds one session link of its own, the *tomb link*. It exists only to answer a
+process that still speaks a configuration this process has retired, and @sec-reconfig-retired
+explains why that is needed.
+
+### Why the roles are colocated {#sec-why-colocated}
+
+The survey presents five kinds of process. A deployment colocates them, as §4.4 says, and so does
+this implementation. Composing the acceptor and leader as separate child protocols would add two
+wrapping functions and a division of messages that carries no information, since both roles send and
+receive on the same link and neither has a vocabulary the other lacks. Colocation does have a cost,
+which @sec-synod-colocation states: a replica sends a proposal to its local leader only, and the
+delivery of that proposal then depends on the leader detector.
+
+## The durable record {#sec-record}
+
+Each process has one store, and the replica owns it. @fig-record shows its layout. The record holds
+the replica's own durable state (its incarnation, its latest snapshot and the epoch below which it
+has retired every configuration) together with one part per live Synod instance, keyed by epoch. The
+sequence holds two kinds of entry, interleaved in the order they were written: the commands the
+replica has applied, and each instance's accepted pvalues, tagged with the instance's epoch.
+
+```{dot}
+//| label: fig-record
+//| fig-cap: "The layout of one process's store. A Synod instance reads and writes only its own part, through a keyed slot; its write is a single write of the whole record."
+//| fig-width: 6.2
+digraph record {
+  graph [rankdir=LR, fontname="Latin Modern Roman", fontsize=11, nodesep=0.3, ranksep=0.5];
+  node  [fontname="Latin Modern Roman", fontsize=10, shape=record, penwidth=0.8];
+  edge  [penwidth=0.7, arrowsize=0.6];
+
+  rec [label="{record (rewritten)|incarnation|<sy> synod: epoch → part|snapshot: slot, positions, state, dedup, schedule|retired_below}"];
+  part [label="{Synod part, per epoch|promise|round|collected (watermark)|seen: peer → write count}"];
+  seq [label="{sequence (appended)|Applied \{ slot, command \}|Synod \{ epoch, accepted pvalue \}|Applied \{ slot, command \}|Synod \{ epoch, accepted pvalue \}|…}"];
+  rec:sy -> part;
+}
+```
+
+Two composition primitives produce this layout. A `KeyedSlot` maps an epoch to the instance's part
+of the record, and a `KeyedSeqSlot` maps an epoch to the entries tagged with it, so that each instance
+reads back only its own accepts. When an instance compacts, the compaction keeps every entry that is
+not its own. The replica's applied entries are therefore never retired by an instance, and an
+instance cannot retire another instance's accepts.
+
+A single record has a further benefit. The order in which an applied entry and an accept were
+written is the store's order, not one reconstructed at recovery, and no crash can separate a
+parent's write from its child's.
+
+## The wire {#sec-wire}
+
+Messages nest, and are encoded once at the transport boundary. A message on the wire has the form
+
+$$
+\mathit{Tagged}\{\, e,\ \mathit{Wire}::\{\textit{Detector}(h) \mid \textit{Synod}(m)\} \,\}
+$$
+
+where $e$ is the epoch of the instance that sent it, $h$ is a heartbeat of that instance's leader
+detector, and $m$ is a Synod message. @tbl-synod-messages lists the Synod messages. The epoch is the
+one field the replica adds, because the instance is the one piece of per-hop state the replica
+introduces. A process that receives a message for an epoch it has no instance for drops it and
+records a note; @sec-reconfig-unknown explains why dropping is safe.
+
+| Message | From | Meaning |
+|---|---|---|
+| $\textit{P1a}(b, w)$ | leader | phase one request under ballot $b$ |
+| $\textit{P1b}(b, \mathit{accepted}, \mathit{collected}, w)$ | acceptor | promise, with accepted pvalues and watermark |
+| $\textit{P2a}(\langle b, s, c\rangle)$ | leader | phase two request |
+| $\textit{P2b}(b, s, w)$ | acceptor | answer to phase two, naming its slot |
+| $\textit{Decision}(s, c)$ | leader or replica | command $c$ is chosen for slot $s$ |
+| $\textit{Propose}(s, c)$ | replica, forwarded by leader | a proposal for slot $s$ |
+| $\textit{Applied}(s, w)$ | replica | the sender has applied every slot below $s$ |
+| $\textit{CatchUp}(s)$ | replica | asks for decisions from slot $s$ |
+| $\textit{Hello}(w)$, $\textit{HelloAck}(w)$ | recovering process, peer | the storage handshake of @sec-durability |
+| $\textit{Cargo}(x)$ | replica | a snapshot, carried opaquely |
+
+: Synod messages. The field $w$ is the sender's count of acknowledged writes. {#tbl-synod-messages}
+
+## The simulator {#sec-simulator}
+
+The repository treats the deterministic simulator as its standard of evidence, and @sec-evidence
+describes it in detail. In outline, the simulator runs every process of a system in one address
+space, under a virtual clock and a seeded random number generator. It models the network as a
+priority queue of scheduled deliveries, with knobs for latency, loss, duplication, reordering,
+partition and session breaks; it models crash, recovery and suspension; and it models storage faults,
+including a crash in the middle of a write, the loss of a compaction, and the loss of all storage.
+Every run is reproducible from its seed, and every property in this document has at least one test
+in which the simulator drives the fault that threatens it.

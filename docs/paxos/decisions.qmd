@@ -1,0 +1,116 @@
+# Register of decisions {#sec-decisions}
+
+This appendix lists every decision that separates the implementation from its source, or that chose
+between alternatives the source leaves open. Each entry gives the decision, the reason, the
+alternative considered, and where the body of the document discusses it.
+
+## The model
+
+**Run over a session link, not a fair-loss link.** A deployment's transport already retransmits
+within a session and reports the end of one. The protocol resends on the establishment of a
+session, and a periodic sweep is a backstop. *Alternative:* the book's stubborn link, which
+retransmits everything for ever and whose state grows with the messages sent. @sec-links.
+
+**Classify a process that loses an acknowledged write as faulty, and detect it.** §4.3 classifies a
+process that recovers from disk as slow; a process that does not is outside that classification, and
+the protocol cannot make it safe by any local rule. *Alternative:* the learner rule of *Paxos Made
+Live*, which a recorded schedule defeats. @sec-durability-lost.
+
+**Defer the removal of retired entries.** Disk firmware can persist a deletion and lose the record
+that made it safe. *Alternative:* delete in the compaction itself, under which a lost compaction
+leaves a state the process never held. @sec-defensive-compaction.
+
+## The Synod protocol
+
+**Colocate acceptor and leader in one protocol; make scouts and commanders fields.** Neither role
+has a vocabulary the other lacks. *Alternative:* child protocols, which would add wrapping without
+information. @sec-synod-structure.
+
+**A $\textit{P2b}$ names its slot.** Without threads, the slot is the only way to route a reply to
+its commander. No guarantee changes. @sec-synod-departures.
+
+**Discard a reply below the current attempt's ballot.** A field receives late replies a thread would
+not; reading them as preemptions stranded a leader. @sec-synod-stale.
+
+**Accept under $b \geq \mathit{ballot\_num}$.** The survey's equality composes with its commander only
+if phase one always reaches an acceptor before phase two, which a session ending can prevent. The
+condition is the 2011 report's and Liu, Chand and Stoller's repair. Safety is unaffected
+(@lem-acceptor-monotone). @sec-synod-accept-geq.
+
+**Obtain liveness from $\Omega$.** A leader runs phase one only while trusted. *Alternative:* §3's
+pinging with an adaptive timeout, which lets any correct leader win a race. $\Omega$ is the stronger
+assumption and ends the duel; its cost is that an untrusted correct process never leads.
+
+**Forward a proposal to the trusted leader, at most once.** By §4.4. Delivery of a proposal then
+depends on the detector, and the replica's re-proposal recovers a lost one.
+@sec-synod-colocation.
+
+**Answer a re-proposal for a decided slot, from the decision.** A decision is announced once, and a
+process that missed it has no other source. The answer names the decided command and never the
+leader's own proposal, which may be stale. @sec-synod-colocation.
+
+**Restart phase one after $\delta_{\mathit{escalate}}$, under the same ballot, keeping what the
+ballot has commanded.** Repairs a lost $\textit{P1a}$ and a lost preemption. A rerun adopts the ballot
+a second time, so the leader keeps the commands it has sent under the ballot and lays them over
+$\mathit{pmax}$; without that, a rerun could command a second value for a slot and break agreement.
+*Alternative:* a fresh ballot on every escalation, which discards accepted work and costs a durable
+write. @sec-synod-open-rerun.
+
+**Resend at a threshold between a round trip and the escalation.** Resending on every sweep cost 3.6
+times the necessary messages. @sec-synod-retransmission.
+
+**Apply both reductions of §4.** One pvalue per slot (§4.1), and collection below a watermark
+(§4.2), with the skip enforced at adoption and at proposal. @sec-synod-collection.
+
+**Carry each process's write count on every message about its state, and wait for every member on
+recovery.** The only witness to a lost write may be a single leader outside any majority.
+*Alternative:* wait for a majority, which can miss that witness. @sec-durability-lost.
+
+## The replica
+
+**Take the application state as a type parameter.** The survey's replica takes an initial state; an
+earlier version of this module replaced it with the ordered log, and that departure is withdrawn.
+
+**Filter duplicates within a retention window measured in slots.** §4.2 permits a bounded filter;
+the watermark cannot bound it. @sec-replica-duplicates.
+
+**Propose again for the same slot after $\delta_{\mathit{repropose}}$.** Liu, Chand and Stoller's
+fourth violation. *Alternative:* propose into a new slot, which leaves the old slot unfilled.
+@sec-replica-repropose.
+
+**Scope request identifiers by the incarnation.** A counter that restarts after a crash would mint
+identifiers a peer's duplicate filter has seen. @sec-durability-cid.
+
+**Take snapshots as compactions; install them as writes.** A snapshot of one's own state is safe to
+lose; an installed snapshot is revealed by the next progress report and must survive.
+@sec-replica-snapshots.
+
+**Report $\textit{Installed}$, or replay, after a snapshot.** Continuing silently from a later
+position would conceal the end of the guarantee that every position is reported.
+
+## Reconfiguration
+
+**A configuration is an epoch and a set of colocated members.** *Alternative:* the survey's
+configuration of leaders with fixed acceptors, which cannot replace a dead acceptor.
+
+**One Synod instance per configuration, with the epoch on the wire.** *Alternative:* one instance with
+a slot-dependent acceptor set. @sec-reconfig-alternatives.
+
+**Rely on the window for safety.** No new guard is needed beyond R5. @sec-reconfig-safety.
+
+**Flush the window with no-ops on every sweep, by the active leader.** A quiet system may otherwise
+never decide the window's slots, and the leader that applied the reconfiguration may crash.
+@sec-reconfig-flush.
+
+**Retire a configuration once its slots are applied and a watermark, its own or a later one's, has
+passed them.** @sec-reconfig-retired.
+
+**Answer laggards in a retired configuration through a link of the replica's own.** @sec-reconfig-retired.
+
+**Ask a peer on a gap.** @sec-reconfig-liveness.
+
+**Keep a removed member serving until its configuration retires.** Removing it earlier would shrink the
+old configuration's majority while that configuration still decides. @sec-reconfig-members.
+
+**Do not support reconfiguring a configuration that has lost its majority, or changing the window.**
+@sec-reconfig-limits.

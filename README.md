@@ -2,6 +2,8 @@
 
 [![CI](https://github.com/cmsd2/recon/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/cmsd2/recon/actions/workflows/ci.yml)
 [![API documentation](https://img.shields.io/badge/docs-API%20reference-blue)](https://cmsd2.github.io/recon/)
+[![Multi-Paxos book](https://img.shields.io/badge/book-Multi--Paxos-blue)](https://cmsd2.github.io/recon/book/)
+[![Multi-Paxos book, PDF](https://img.shields.io/badge/book-PDF-blue)](https://cmsd2.github.io/recon/book/multi-paxos.pdf)
 
 Distributed algorithms in Rust: links, failure detectors, broadcast, consensus and a replicated
 log, written so that each module reads against the page it came from.
@@ -66,7 +68,9 @@ enforced mechanically. The numbering is used throughout.
 
 API documentation is published from `master` at **<https://cmsd2.github.io/recon/>**. Most of what
 is worth reading is in the module documentation: the quoted pseudocode, the departures from the
-page, and the space bound each module claims.
+page, and the space bound each module claims. The Multi-Paxos book is published beside it, at
+<https://cmsd2.github.io/recon/book/>, with a [PDF](https://cmsd2.github.io/recon/book/multi-paxos.pdf).
+Both follow `master`; once the crates are released, docs.rs documents each release.
 
 | Crate | What it is |
 |---|---|
@@ -410,6 +414,7 @@ waits on transport under constraint 5.
 | [`docs/conditional-guarantees.md`](docs/conditional-guarantees.md) | Why every guarantee is bounded by a scope, why the end of that scope is a first-class event, and why a layer that cannot bridge a scope ending must propagate it. |
 | [`docs/scope-annotated-modules.md`](docs/scope-annotated-modules.md) | The formal companion: an extension to the book's module notation, proved conservative, with composition rules and a lower bound on what a layer can bridge. |
 | [`docs/roadmap.md`](docs/roadmap.md) | The protocol, evidence and real-world tracks, item by item, with the decisions each one records and the simulator gaps that hide payload cost. |
+| [`docs/paxos/`](docs/paxos/) | Multi-Paxos as built, as a Quarto book in the manner of Cachin, Guerraoui & Rodrigues: the model, the architecture, each module's specification, algorithm and correctness argument, the reconfiguration's window argument, resources, evidence, and a register of every decision. Writing its proof of agreement found a defect (a leader rerunning phase one under its own ballot could command a second value for a slot), and the book describes the repaired algorithm. Published at <https://cmsd2.github.io/recon/book/>, and as a [PDF](https://cmsd2.github.io/recon/book/multi-paxos.pdf). First draft. Build it locally with `quarto render docs/paxos`; the output goes to `docs/paxos/_book/`. |
 | [`DEFECTS.md`](DEFECTS.md) | The 2026-08 contract audit: every module read against its quoted pseudocode, twenty defects, and the test that now holds each fix in place. |
 
 Module and algorithm numbers refer to Cachin, Guerraoui & Rodrigues, 2nd edition, except where a

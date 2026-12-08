@@ -5,3 +5,7 @@ Cargo.lock
 
 # Local Claude Code settings (per-machine permission grants)
 .claude/settings.local.json
+
+# Quarto build output for docs/paxos
+docs/paxos/_book/
+docs/paxos/.quarto/

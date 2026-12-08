@@ -1,0 +1,32 @@
+# Notation {#sec-notation}
+
+| Symbol | Meaning |
+|---|---|
+| $\Pi$ | the set of processes |
+| $A$ | the acceptors of one Synod instance: the members of one configuration |
+| $C = (e, M)$ | a configuration, with epoch $e$ and members $M$ |
+| $C(t)$ | the configuration owning slot $t$ |
+| $f$ | the number of faulty members a configuration of $2f + 1$ tolerates |
+| $\Omega$ | the eventual leader detector |
+| $s, t$ | slots |
+| $b = (r, \lambda)$ | a ballot: a round and a leader, ordered lexicographically |
+| $\langle b, s, c \rangle$ | a pvalue: a ballot, a slot and a command |
+| $c = \langle \kappa, \mathit{cid}, \mathit{op} \rangle$ | a command: submitter, request identifier, operation |
+| $\mathit{cid} = (\mathit{incarnation}, \mathit{seq})$ | a request identifier |
+| $\mathit{pmax}$ | the map from slot to the command of the highest-ballot pvalue reported for it |
+| $x \lhd y$ | $y$, together with the elements of $x$ for slots $y$ does not mention |
+| $\mathit{slot\_in}$, $\mathit{slot\_out}$ | the next slot a replica proposes for, and the next it applies |
+| $\mathit{WINDOW}$ | the distance between a reconfiguration's slot and its first slot; 8 |
+| $\mathit{RETAIN}$ | the slots of decisions a replica keeps for its duplicate filter; 64 |
+| $\mathit{SNAPSHOT\_EVERY}$ | applied entries between snapshots; 32 |
+| $\delta_{\mathit{escalate}}$, $\delta_{\mathit{resend}}$ | the Synod's restart and resend thresholds |
+| $\delta_{\mathit{repropose}}$ | the replica's re-proposal threshold |
+| $\delta_{\mathit{collect}}$ | the delay before retired entries are removed from disk |
+| $P[S]$ | property $P$ holds over every interval of scope $S$ |
+
+: Notation. {#tbl-notation}
+
+In pseudocode, **upon event** $\langle \mathit{x}, \textit{E} \mid \ldots \rangle$ names an event from
+module instance $x$; **upon event** $\langle \textit{M} \mid \ldots \rangle$ **from** $q$ names the
+delivery of message $M$ from process $q$; **trigger** emits an indication or a request; *write*,
+*append* and *compact* are the storage operations of @sec-storage, and $\triangleright$ introduces a comment.
