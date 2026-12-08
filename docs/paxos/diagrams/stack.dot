@@ -1,0 +1,44 @@
+digraph stack {
+  graph [rankdir=TB, fontname="serif", fontsize=11, nodesep=0.45, ranksep=0.5];
+  node  [fontname="serif", fontsize=11, shape=box, style="rounded", penwidth=0.9, margin="0.16,0.07"];
+  edge  [fontname="serif", fontsize=9, penwidth=0.8, arrowsize=0.6, dir=both];
+
+  app     [label="Application: state machine M"];
+  replica [label="MultiPaxosReplica\nFigure 1 with schedule and snapshots"];
+  store   [label="Store\nrecord + sequence", shape=cylinder, style=""];
+
+  subgraph cluster_e1 {
+    label="Synod instance, epoch e"; fontsize=10; style="dashed"; penwidth=0.7; margin=12;
+    synod1 [label="MultiPaxosSynod\nacceptor + leader"];
+    omega1 [label="Ω"];
+    link1  [label="SessionLink"];
+    {rank=same; synod1; omega1}
+    synod1 -> omega1;
+    synod1 -> link1;
+    omega1 -> link1;
+  }
+
+  subgraph cluster_e2 {
+    label="Synod instance, epoch e + 1"; fontsize=10; style="dashed"; penwidth=0.7; margin=12;
+    synod2 [label="MultiPaxosSynod\nacceptor + leader"];
+    omega2 [label="Ω"];
+    link2  [label="SessionLink"];
+    {rank=same; synod2; omega2}
+    synod2 -> omega2;
+    synod2 -> link2;
+    omega2 -> link2;
+  }
+
+  tomb [label="tomb link"];
+  net  [label="transport: one session per peer", shape=plaintext];
+
+  app -> replica [xlabel="RSM port  "];
+  {rank=same; replica; store}
+  replica -> store [style=dotted, dir=none];
+  replica -> synod1;
+  replica -> synod2;
+  replica -> tomb;
+  link1 -> net [style=dashed];
+  link2 -> net [style=dashed];
+  tomb -> net [style=dashed];
+}

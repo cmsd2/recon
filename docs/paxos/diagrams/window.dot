@@ -1,0 +1,22 @@
+digraph window {
+  graph [fontname="serif", margin=0];
+  node  [fontname="serif", fontsize=10, shape=plaintext];
+  t [label=<
+<TABLE BORDER="0" CELLBORDER="1" CELLSPACING="0" CELLPADDING="7">
+  <TR>
+    <TD BORDER="0"><I>slot</I></TD>
+    <TD>s − 1</TD><TD>s</TD><TD>s + 1</TD><TD>…</TD><TD>s + W − 1</TD>
+    <TD>s + W</TD><TD>s + W + 1</TD><TD>…</TD>
+  </TR>
+  <TR>
+    <TD BORDER="0"><I>command</I></TD>
+    <TD>c</TD><TD>Reconfigure(S)</TD><TD>c or no-op</TD><TD>…</TD><TD>c or no-op</TD>
+    <TD>c</TD><TD>c</TD><TD>…</TD>
+  </TR>
+  <TR>
+    <TD BORDER="0"><I>owner</I></TD>
+    <TD COLSPAN="5" BGCOLOR="#eeeeee">configuration e</TD>
+    <TD COLSPAN="3">configuration e + 1</TD>
+  </TR>
+</TABLE>>];
+}

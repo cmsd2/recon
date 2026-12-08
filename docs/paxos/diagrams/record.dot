@@ -1,0 +1,10 @@
+digraph record {
+  graph [rankdir=LR, fontname="serif", fontsize=11, nodesep=0.3, ranksep=0.5];
+  node  [fontname="serif", fontsize=10, shape=record, penwidth=0.8];
+  edge  [penwidth=0.7, arrowsize=0.6];
+
+  rec [label="{record (rewritten)|incarnation|<sy> synod: epoch → part|snapshot: slot, positions, state, dedup, schedule|retired_below}"];
+  part [label="{Synod part, per epoch|promise|round|collected (watermark)|seen: peer → write count}"];
+  seq [label="{sequence (appended)|Applied \{ slot, command \}|Synod \{ epoch, accepted pvalue \}|Applied \{ slot, command \}|Synod \{ epoch, accepted pvalue \}|…}"];
+  rec:sy -> part;
+}

@@ -67,7 +67,9 @@ jobs:
   book:
     name: Multi-Paxos book
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    # A healthy run takes under a minute, rendering included. One run hung in the render step
+    # until cancelled, so a hang should fail fast rather than hold the deploy for twenty minutes.
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
 
