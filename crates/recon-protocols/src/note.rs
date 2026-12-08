@@ -96,6 +96,10 @@ pub enum Note {
     /// reaches the trace from the decision**; this says the snapshot was seen and why it changed
     /// nothing.
     SnapshotIgnored { slot: u64 },
+    /// A message from `from` for configuration `epoch` was dropped, because this process runs no
+    /// instance for it: retired, never a member, or not heard of yet. **Nothing at all reaches the
+    /// trace from the drop**; the sender's retry is what delivers anything that mattered.
+    UnknownEpoch { from: NodeId, epoch: u64 },
 }
 
 /// Why something was refused or ignored.

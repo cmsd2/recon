@@ -27,5 +27,7 @@ pub use protocol::{
     Event, ProtoCx, ProtoEffect, ProtoEvent, Protocol, step, step_in, step_noting, step_with,
 };
 pub use session::SessionEvent;
-pub use store::{KeyedSlot, MemStore, NoStore, Position, SeqSlot, Slot, Store, Truncated};
+pub use store::{
+    KeyedSeqSlot, KeyedSlot, MemStore, NoStore, Position, SeqSlot, Slot, Store, Truncated,
+};
 pub use time::Time;

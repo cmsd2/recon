@@ -16,7 +16,8 @@ use recon_core::{
     Effect, Event, MemStore, NodeId, Position, SessionEvent, Store, Time, TimerId, step_noting,
 };
 use recon_protocols::multi_paxos_replica::{
-    Carried, Cmd, Command, Durable, Entry, Ind, MultiPaxosReplica, RequestId,
+    Carried, Cmd, Command, Config as Membership, Durable, Entry, Ind, MultiPaxosReplica, Op,
+    RequestId, Tagged,
 };
 use recon_protocols::multi_paxos_synod::{Slot, SynodMsg, Wire};
 use recon_protocols::session_link::SessionLink;
@@ -39,7 +40,7 @@ fn timing() -> Timing {
 }
 
 type Replica = MultiPaxosReplica<u32, Log<u32>, SessionLink<Carried<u32>>>;
-type Msg = Wire<Carried<u32>>;
+type Msg = Tagged<Wire<Carried<u32>>>;
 /// What a log replica writes: its record, with the log machine's snapshot, and its entries.
 type LogStore = MemStore<Durable<u32, Vec<(NodeId, u32)>>, Entry<u32>>;
 
@@ -102,10 +103,10 @@ fn a_command_names_who_asked_and_which_request_of_theirs_it_is() {
     // one entry under `perform`'s already-applied check.
     let first = RequestId { incarnation: 0, seq: 0 };
     let second = RequestId { incarnation: 0, seq: 1 };
-    let one = Command { from: A, cid: first, value: 7u32 };
-    let two = Command { from: A, cid: second, value: 7u32 };
-    let other = Command { from: B, cid: first, value: 7u32 };
-    let reborn = Command { from: A, cid: RequestId { incarnation: 1, seq: 0 }, value: 7u32 };
+    let one = Command { from: A, cid: first, op: Op::App(7u32) };
+    let two = Command { from: A, cid: second, op: Op::App(7u32) };
+    let other = Command { from: B, cid: first, op: Op::App(7u32) };
+    let reborn = Command { from: A, cid: RequestId { incarnation: 1, seq: 0 }, op: Op::App(7u32) };
     assert_ne!(one, two, "two appends of the same value at one process must differ");
     assert_ne!(one, other, "the same value at two processes must differ");
     assert_ne!(one, reborn, "and the same request number after a restart must differ too");
@@ -302,7 +303,7 @@ fn decisions_out_of_order_and_twice_extend_the_sequence_only_in_order() {
     }
     // Everything runs except that A hears no decision at all.
     let hide = |_: NodeId, to: NodeId, msg: &Msg| {
-        !(to == A && matches!(msg, Wire::Synod(SynodMsg::Decision { .. })))
+        !(to == A && matches!(msg.msg, Wire::Synod(SynodMsg::Decision { .. })))
     };
     h.pump(3, hide);
     assert_eq!(ordered_at_hand(&h, C), vec![10, 20, 30], "the leader has all three");
@@ -312,13 +313,13 @@ fn decisions_out_of_order_and_twice_extend_the_sequence_only_in_order() {
     let mut held: Vec<(NodeId, Msg)> = h
         .dropped
         .drain(..)
-        .filter(|(_, to, m)| *to == A && matches!(m, Wire::Synod(SynodMsg::Decision { .. })))
+        .filter(|(_, to, m)| *to == A && matches!(m.msg, Wire::Synod(SynodMsg::Decision { .. })))
         .map(|(from, _, m)| (from, m))
         .collect();
     // Deduplicate by slot: the leader answers a re-proposal as well as announcing, so the same slot
     // can be in here more than once, and this test wants to control the repetition itself.
     let mut seen = std::collections::BTreeSet::new();
-    held.retain(|(_, m)| match m {
+    held.retain(|(_, m)| match &m.msg {
         Wire::Synod(SynodMsg::Decision { slot, .. }) => seen.insert(*slot),
         _ => false,
     });
@@ -405,7 +406,7 @@ fn a_lost_decision_wedges_the_replica_and_the_re_proposal_unwedges_it() {
     // starved. B is the replica that never hears, and a decision addressed to B is the only thing
     // this run refuses to deliver.
     let drop_decisions_to_b = |_: NodeId, to: NodeId, msg: &Msg| {
-        !(to == B && matches!(msg, Wire::Synod(SynodMsg::Decision { .. })))
+        !(to == B && matches!(msg.msg, Wire::Synod(SynodMsg::Decision { .. })))
     };
 
     let mut h = Hand::new(&THREE);
@@ -427,7 +428,7 @@ fn a_lost_decision_wedges_the_replica_and_the_re_proposal_unwedges_it() {
     assert!(
         h.dropped
             .iter()
-            .any(|(_, to, m)| *to == B && matches!(m, Wire::Synod(SynodMsg::Decision { .. }))),
+            .any(|(_, to, m)| *to == B && matches!(m.msg, Wire::Synod(SynodMsg::Decision { .. }))),
         "a decision for B must really have been sent and dropped, or nothing was withheld",
     );
 
@@ -464,7 +465,7 @@ fn a_lost_decision_wedges_the_replica_and_the_re_proposal_unwedges_it() {
         .dropped
         .iter()
         .filter(|(from, to, m)| {
-            *from == C && *to == B && matches!(m, Wire::Synod(SynodMsg::Decision { .. }))
+            *from == C && *to == B && matches!(m.msg, Wire::Synod(SynodMsg::Decision { .. }))
         })
         .count();
     assert!(
@@ -526,8 +527,8 @@ fn a_read_at_a_process_whose_slot_is_undecided_returns_the_shorter_prefix() {
     h.make_active_leader(A);
     h.append(A, 5);
     h.settle(|_, to, msg| {
-        !(to == B && matches!(msg, Wire::Synod(SynodMsg::Decision { .. })))
-            && !(to == A && matches!(msg, Wire::Detector(_)))
+        !(to == B && matches!(msg.msg, Wire::Synod(SynodMsg::Decision { .. })))
+            && !(to == A && matches!(msg.msg, Wire::Detector(_)))
     });
 
     h.event(A, Event::Cmd(Cmd::Read { from: Position::START }));
@@ -793,7 +794,7 @@ fn a_replica_stranded_by_a_collection_catches_up_from_a_peer() {
     // missed one decision is stranded for ever, which is what this drove before the transfer
     // existed — measured at `B slot_out=1` with the leader holding zero decisions.
     let drop_decisions_to_b = |_: NodeId, to: NodeId, msg: &Msg| {
-        !(to == B && matches!(msg, Wire::Synod(SynodMsg::Decision { .. })))
+        !(to == B && matches!(msg.msg, Wire::Synod(SynodMsg::Decision { .. })))
     };
     let mut h = Hand::new(&THREE);
     h.settle_until_active(C);
@@ -967,7 +968,7 @@ impl Hand {
     /// Deliver the algorithm's traffic but starve one process of heartbeats, so it keeps trusting
     /// itself. The simulator cannot do this — one wire, one link.
     fn settle_without_heartbeats_to(&mut self, starved: NodeId) {
-        self.settle(|_, to, msg| !(to == starved && matches!(msg, Wire::Detector(_))));
+        self.settle(|_, to, msg| !(to == starved && matches!(msg.msg, Wire::Detector(_))));
     }
 
     fn advance(&mut self, d: Duration) {
@@ -984,7 +985,7 @@ impl Hand {
         self.wire
             .iter()
             .filter(|(f, t, _)| *f == from && *t == to)
-            .filter_map(|(_, _, m)| match m {
+            .filter_map(|(_, _, m)| match &m.msg {
                 Wire::Synod(s) => Some(s.clone()),
                 Wire::Detector(_) => None,
             })
@@ -1305,7 +1306,7 @@ fn a_core_compaction_leaves_the_applied_sequence_whole() {
         assert!(
             st.read_from(Position::START)
                 .iter()
-                .all(|e| !matches!(e, Entry::Synod(a) if a.slot < wm)),
+                .all(|e| !matches!(e, Entry::Synod { accepted: a, .. } if a.slot < wm)),
             "{node}: no accept below the watermark is readable"
         );
     }
@@ -1406,6 +1407,13 @@ fn every_replica_over_a_machine_reaches_the_same_state_with_the_same_results() {
     }
 }
 
+/// What `Lone` is handed: a counter replica's commands and messages, and session events.
+type CountingEvent = Event<
+    Cmd<u32, recon_protocols::replicated_state_machine::NoRead>,
+    Tagged<Wire<Carried<u32, common::Counter>>>,
+    SessionEvent,
+>;
+
 /// One counter replica among three, driven by hand: decisions arrive as the test says.
 struct Lone {
     replica: Counting,
@@ -1434,14 +1442,7 @@ impl Lone {
         lone
     }
 
-    fn event(
-        &mut self,
-        event: Event<
-            Cmd<u32, recon_protocols::replicated_state_machine::NoRead>,
-            Wire<Carried<u32, common::Counter>>,
-            SessionEvent,
-        >,
-    ) {
+    fn event(&mut self, event: CountingEvent) {
         let effects = step_noting(
             &mut self.replica,
             event,
@@ -1459,11 +1460,17 @@ impl Lone {
     }
 
     fn decide(&mut self, slot: Slot, command: Command<u32>) {
-        self.event(Event::Msg { from: B, msg: Wire::Synod(SynodMsg::Decision { slot, command }) });
+        self.event(Event::Msg {
+            from: B,
+            msg: Tagged { epoch: 0, msg: Wire::Synod(SynodMsg::Decision { slot, command }) },
+        });
     }
 
     fn ship(&mut self, snapshot: recon_protocols::multi_paxos_replica::Snapshot<u32, u64>) {
-        self.event(Event::Msg { from: B, msg: Wire::Synod(SynodMsg::Cargo(snapshot)) });
+        self.event(Event::Msg {
+            from: B,
+            msg: Tagged { epoch: 0, msg: Wire::Synod(SynodMsg::Cargo(snapshot)) },
+        });
     }
 
     fn applied(&self) -> Vec<(Position, u32, u64)> {
@@ -1477,8 +1484,13 @@ impl Lone {
     }
 }
 
+/// Configuration zero among three, owning every slot: what `Lone`'s peers would ship.
+fn genesis() -> Vec<(Membership, Slot)> {
+    vec![(Membership { epoch: 0, members: THREE.into_iter().collect() }, 1)]
+}
+
 fn command(from: NodeId, seq: u64, value: u32) -> Command<u32> {
-    Command { from, cid: RequestId { incarnation: 0, seq }, value }
+    Command { from, cid: RequestId { incarnation: 0, seq }, op: Op::App(value) }
 }
 
 #[test]
@@ -1677,7 +1689,7 @@ use recon_protocols::multi_paxos_replica::Snapshot;
 /// The state of a run A missed: ten slots, seven commands, a total of fifty, and the decision at
 /// slot 9 still inside the duplicate filter.
 fn missed(dedup: Vec<(Slot, Command<u32>)>) -> Snapshot<u32, u64> {
-    Snapshot { slot: 10, positions: 7, state: 50, dedup }
+    Snapshot { slot: 10, positions: 7, state: 50, dedup, schedule: genesis() }
 }
 
 #[test]
@@ -1746,7 +1758,7 @@ fn a_stale_snapshot_is_ignored_and_says_so() {
     let mut lone = Lone::every(100);
     lone.ship(missed(vec![]));
     let w = lone.store.writes();
-    lone.ship(Snapshot { slot: 8, positions: 5, state: 30, dedup: vec![] });
+    lone.ship(Snapshot { slot: 8, positions: 5, state: 30, dedup: vec![], schedule: genesis() });
     assert_eq!(lone.replica.machine().total, 50, "nothing went backwards");
     assert_eq!(lone.store.writes(), w, "and nothing was written");
     assert!(lone.notes.iter().any(|n| matches!(n, Note::SnapshotIgnored { slot: 8 })));
@@ -1828,7 +1840,9 @@ fn a_stranded_log_replica_is_caught_up_and_replays_every_position() {
     );
     assert_eq!(ordered_at(&s, A), peers, "with the same values, in order");
     assert!(
-        s.trace().sends().any(|(_, to, m)| to == A && matches!(m, Wire::Synod(SynodMsg::Cargo(_)))),
+        s.trace()
+            .sends()
+            .any(|(_, to, m)| to == A && matches!(m.msg, Wire::Synod(SynodMsg::Cargo(_)))),
         "and it came by snapshot, not by decisions nobody held"
     );
 }
@@ -1840,8 +1854,11 @@ fn a_settled_run_sends_no_snapshot() {
         s.command(E, Cmd::Append(v));
     }
     s.run_for(Duration::from_millis(4000));
-    let cargo =
-        s.trace().sends().filter(|(_, _, m)| matches!(m, Wire::Synod(SynodMsg::Cargo(_)))).count();
+    let cargo = s
+        .trace()
+        .sends()
+        .filter(|(_, _, m)| matches!(m.msg, Wire::Synod(SynodMsg::Cargo(_))))
+        .count();
     assert_eq!(cargo, 0, "nobody was behind, so nobody was sent a snapshot");
     common::assert_send_rate_flat!(s, Duration::from_millis(400), 4);
 }
@@ -1871,6 +1888,38 @@ fn a_bounded_machine_compacts_once_per_snapshot_interval_net_of_the_core() {
             recon_sim::TraceEvent::Wrote { kind: recon_core::WriteKind::Compact, .. }
         )),
         "compactions happened, so the identity is not vacuous"
+    );
+}
+
+// ------------------------------------------------- the window is what keeps two configurations apart
+
+#[test]
+fn two_configurations_never_decide_one_slot() {
+    // The schedule the window exists for. C leads and proposes a reconfiguration for slot 1 and its
+    // own command `50` for slot 2, both to configuration zero. A's command `7` loses slot 1 to the
+    // reconfiguration and goes back to A's queue. Configuration zero's decision for slot 2 is kept
+    // from A. With the window, slot 2 still belongs to configuration zero, so A can only propose `7`
+    // there again and is refused: nothing is decided twice. Without it — the safety guard's
+    // `replica-reconfigure-at-once` — slot 2 belongs to configuration one at A as soon as A applies
+    // the reconfiguration, configuration one decides `7` for it, and A and C apply different
+    // commands at one slot.
+    let mut h = Hand::new(&THREE);
+    h.settle_until_active(C);
+    h.event(C, Event::Cmd(Cmd::Reconfigure(THREE.into_iter().collect())));
+    h.append(C, 50);
+    h.append(A, 7);
+    let hide = |_: NodeId, to: NodeId, msg: &Msg| {
+        !(to == A
+            && msg.epoch == 0
+            && matches!(msg.msg, Wire::Synod(SynodMsg::Decision { slot: 2, .. })))
+    };
+    h.pump(40, hide);
+
+    let (at_a, at_c) = (ordered_at_hand(&h, A), ordered_at_hand(&h, C));
+    assert!(at_c.contains(&50), "configuration zero decided C's command, so the schedule ran");
+    assert!(
+        is_prefix(&at_a, &at_c) || is_prefix(&at_c, &at_a),
+        "two configurations decided one slot: A applied {at_a:?}, C applied {at_c:?}"
     );
 }
 

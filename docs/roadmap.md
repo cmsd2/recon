@@ -419,8 +419,8 @@ message's latency independently, and `TraceEvent::Sent` holds the typed message 
 
 ```
 R1a. defensive compaction ✓ built   R3. bytes in the trace
-R1b. Multi-Paxos snapshot ✓ built   │
-R2. reconfiguration                  │
+R1b. Multi-Paxos snapshot ✓ built    │
+R2. reconfiguration ✓ built          │
                                     R4. link capacity ──▶ R5. traffic classes
                                      │                         │
                                     R6. digest-push gossip     │
@@ -430,7 +430,7 @@ R2. reconfiguration                  │
                                                     R9. transport (constraint 5)
 ```
 
-`R1a` and `R1b` are built. `R2` is protocol work and stands alone. `R3` to `R8` are simulator and port work, and `R4`
+`R1a`, `R1b` and `R2` are built. `R3` to `R8` are simulator and port work, and `R4`
 is the one most of them wait for. `R9` is last because constraints 1 and 5 say so, and because by then
 the adapter has a simulated link it can be held to.
 
@@ -472,13 +472,22 @@ unless that filter shows it applied, which extends the retention window's existi
 more path. The stranded-replica tests crash, drain and partition a replica while its peers pass the
 window and collect, and check that it comes back through the snapshot.
 
-### R2. Reconfiguration
+### R2. Reconfiguration ✓ built
 
 The survey's `isreconfig` branch, decided in a slot like any other command and taking effect
-`WINDOW` slots later. The replica already keeps the `WINDOW` guard and omits the branch. Without it, a
-member that is gone for good stays in the membership, and a recovering acceptor waiting on that
-member's answer stays a learner. Reconfiguration is what replaces it. The failure analysis covers both
-roles: the member being removed and the members deciding to remove it.
+`WINDOW` slots later, with each configuration running its own Synod instance on fresh acceptors, as
+Liu et al. note the source permits. The window is the whole safety argument: no proposal for a slot
+the new configuration owns reaches the old one, so no slot is decided twice and the two acceptor sets
+need not intersect. A hand-driven test builds the schedule it rules out, and the safety guard's
+`replica-reconfigure-at-once` decides one slot twice without it.
+
+Three liveness gaps were found by seeded tests that crashed the old leader inside the window, and
+none is on the page. The window must be filled with no-ops by whoever leads, on every sweep, not only
+by the leader that applied the reconfiguration. A retired configuration must still answer a laggard
+that missed the reconfiguration's own decision, since that member knows no other configuration to
+speak. And a replica holding a decision above a slot it has not heard decided must ask, because once
+the old configuration is retired no phase one will recover the slot. Each has a test that goes red
+without it.
 
 ### R3. Bytes in the trace
 

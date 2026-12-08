@@ -336,6 +336,86 @@ impl<Parent, Child, K> core::fmt::Debug for KeyedSlot<Parent, Child, K> {
     }
 }
 
+/// Where one member of a *family* of appending children keeps its entries, inside its parent's
+/// sequence.
+///
+/// [`SeqSlot`] for a family, as [`KeyedSlot`] is [`Slot`] for one: the key is passed as data rather
+/// than captured, so the slot is still one fixed function. Every member appends into the parent's
+/// **one** sequence, for the reason a single child does — two sequences have no order between
+/// them, and a recovery replaying both would be inventing one — and `project` reads back only the
+/// entries of the member whose key it is given.
+pub struct KeyedSeqSlot<Entry, ChildEntry, K> {
+    /// A member's entry, in the parent's vocabulary.
+    pub wrap: fn(&K, ChildEntry) -> Entry,
+    /// The member's entry inside a parent's, or `None` if this entry is not that member's.
+    pub project: for<'a> fn(&'a Entry, &K) -> Option<&'a ChildEntry>,
+}
+
+impl<Entry, ChildEntry, K> Clone for KeyedSeqSlot<Entry, ChildEntry, K> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<Entry, ChildEntry, K> Copy for KeyedSeqSlot<Entry, ChildEntry, K> {}
+
+impl<Entry, ChildEntry, K> core::fmt::Debug for KeyedSeqSlot<Entry, ChildEntry, K> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str("KeyedSeqSlot")
+    }
+}
+
+/// What one member of a family of children that keep metadata **and** append is handed: its keyed
+/// part of the parent's record, and its keyed part of the parent's sequence.
+pub(crate) struct KeyedFullSlotStore<'p, Parent, Child, En, CEn, K> {
+    pub(crate) parent: &'p mut dyn Store<Parent, En>,
+    pub(crate) slot: KeyedSlot<Parent, Child, K>,
+    pub(crate) entries: KeyedSeqSlot<En, CEn, K>,
+    pub(crate) key: K,
+}
+
+impl<Parent, Child, En, CEn, K> Store<Child, CEn>
+    for KeyedFullSlotStore<'_, Parent, Child, En, CEn, K>
+{
+    fn get(&self) -> Option<&Child> {
+        self.parent.get().and_then(|p| (self.slot.read)(p, &self.key))
+    }
+
+    fn set(&mut self, child: Child) {
+        let whole = (self.slot.write)(self.parent.get(), &self.key, child);
+        self.parent.set(whole);
+    }
+
+    fn append(&mut self, entry: CEn) -> Position {
+        self.parent.append((self.entries.wrap)(&self.key, entry))
+    }
+
+    fn read_from(&self, from: Position) -> Vec<&CEn> {
+        let (project, key) = (self.entries.project, &self.key);
+        self.parent.read_from(from).into_iter().filter_map(|e| project(e, key)).collect()
+    }
+
+    fn end(&self) -> Position {
+        self.parent.end()
+    }
+
+    fn writes(&self) -> u64 {
+        self.parent.writes()
+    }
+
+    /// One compaction of the parent's store: its record with this member's part replaced, and every
+    /// entry that is not this member's — the parent's own and every other member's — kept.
+    fn compact(&mut self, child: Child, keep: &dyn Fn(&CEn) -> bool) {
+        let whole = (self.slot.write)(self.parent.get(), &self.key, child);
+        let (project, key) = (self.entries.project, &self.key);
+        self.parent.compact(whole, &|e| project(e, key).is_none_or(keep));
+    }
+
+    fn compactions(&self) -> u64 {
+        self.parent.compactions()
+    }
+}
+
 /// What one member of a family of durable children is handed.
 pub(crate) struct KeyedSlotStore<'p, Parent, Child, K, En> {
     pub(crate) parent: &'p mut dyn Store<Parent, En>,

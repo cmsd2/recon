@@ -194,6 +194,10 @@ pub trait ReplicatedStateMachine<V, M: StateMachine<V>>: Protocol<Note = crate::
     /// The request that submits `value` for every replica to apply.
     fn submit(value: V) -> Self::Cmd;
 
+    /// The request that submits a new configuration with these members, decided like any other
+    /// command. The machine never sees it.
+    fn reconfigure(members: std::collections::BTreeSet<NodeId>) -> Self::Cmd;
+
     /// What this indication means to the layer above. Total, as every port's classification is: an
     /// indication a layer above could not classify is one it could only drop.
     fn classify(ind: Self::Ind) -> RsmInd<V, M::Out, M::Install>;
@@ -214,6 +218,11 @@ pub enum RsmInd<V, O, I> {
     /// `peer`'s storage scope ended: a member witnessed a write `peer`'s storage had acknowledged and
     /// no longer has. If `peer` is this process, it applies nothing further under this identity.
     StorageScopeEnded { peer: NodeId },
+    /// Configuration `epoch`, with these members, now owns the slots: reported after the last
+    /// command of the one before it and before the first of its own.
+    Configured { epoch: u64, members: std::collections::BTreeSet<NodeId> },
+    /// This process is in no configuration it still serves: the end of its membership scope.
+    Left { epoch: u64 },
 }
 
 #[cfg(test)]

@@ -305,8 +305,9 @@ obligation. Membership, as of 2026-09:
   makes both halves fail-recovery: a process that returns with its acknowledged writes is slow, not
   crashed, and one that lost an acknowledged write is detected and stops. The replica takes
   Figure 1's application state as a type parameter, with snapshots bounding a bounded machine and
-  catching up a replica from any distance. What Multi-Paxos still lacks is reconfiguration to
-  replace a dead member, a later change.
+  catching up a replica from any distance. Membership changes by the survey's reconfiguration,
+  one Synod instance per configuration, safe by the window. What remains is documentation: one
+  rigorous write-up of the protocol as built, with its proofs and departures in one place.
 - **Out**: single-instance Paxos and everything beneath it that exists to build it — epoch-change,
   epoch consensus, the logged variants. They are the book's stepping stones and are kept faithful
   to the page, not tuned. Stubborn links are academic; nothing in the real-world set runs over one.

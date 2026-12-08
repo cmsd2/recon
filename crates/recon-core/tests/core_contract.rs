@@ -5,8 +5,8 @@ use core::time::Duration;
 use rand::{Rng, SeedableRng};
 use rand_chacha::ChaCha8Rng;
 use recon_core::{
-    Cx, Effect, EffectSink, Event, MemStore, NoNotes, NoStore, NodeId, Position, ProtoCx, Protocol,
-    SeqSlot, Slot, Store, Time, TimerId, step, step_in, step_with,
+    Cx, Effect, EffectSink, Event, KeyedSeqSlot, KeyedSlot, MemStore, NoNotes, NoStore, NodeId,
+    Position, ProtoCx, Protocol, SeqSlot, Slot, Store, Time, TimerId, step, step_in, step_with,
 };
 
 const A: NodeId = NodeId::new(1);
@@ -1242,4 +1242,117 @@ fn a_metadata_only_child_compacts_without_retiring_anything() {
     });
     assert_eq!(st.get(), Some(&HolderMeta { mine: 0, child: Some(KeptMeta { seen: 4 }) }));
     assert_eq!((st.writes(), st.compactions()), (0, 1));
+}
+
+// ---------------------------------------------------------------- a family of appending children
+
+/// A parent holding one record per member of a family, and something of its own.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+struct FamilyMeta {
+    mine: u32,
+    members: std::collections::BTreeMap<u32, KeptMeta>,
+}
+
+/// The parent's sequence: its own entries, and each member's under its key.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Family {
+    Mine(u32),
+    Member { key: u32, entry: u32 },
+}
+
+const MEMBER: KeyedSlot<FamilyMeta, KeptMeta, u32> = KeyedSlot {
+    read: |p, k| p.members.get(k),
+    write: |p, k, c| {
+        let mut whole = p.cloned().unwrap_or_default();
+        whole.members.insert(*k, c);
+        whole
+    },
+};
+
+const MEMBER_ENTRIES: KeyedSeqSlot<Family, u32, u32> = KeyedSeqSlot {
+    wrap: |k, entry| Family::Member { key: *k, entry },
+    project: |e, k| match e {
+        Family::Member { key, entry } if key == k => Some(entry),
+        _ => None,
+    },
+};
+
+/// Run `f` as the member keyed `key`, over `st`.
+fn as_member(
+    st: &mut MemStore<FamilyMeta, Family>,
+    key: u32,
+    f: impl FnOnce(&mut dyn Store<KeptMeta, u32>),
+) {
+    let mut inbox: Vec<u32> = Vec::new();
+    let mut sink: Vec<Effect<u32, u32>> = Vec::new();
+    let mut r = rng(0);
+    let mut timers = 0;
+    let mut quiet = NoNotes;
+    let mut cx: Cx<'_, u32, u32, Infallible, FamilyMeta, Family> =
+        Cx::new(&mut sink, Time::ZERO, &mut r, st, &mut timers, &mut quiet);
+    cx.with_keyed_durable_child(
+        core::convert::identity,
+        &mut inbox,
+        MEMBER,
+        MEMBER_ENTRIES,
+        key,
+        |ccx| f(ccx.storage()),
+    );
+}
+
+#[test]
+fn two_members_of_a_family_read_back_only_their_own_entries() {
+    let mut st: MemStore<FamilyMeta, Family> = MemStore::default();
+    st.set(FamilyMeta { mine: 7, members: Default::default() });
+    st.append(Family::Mine(0));
+    as_member(&mut st, 1, |s| {
+        s.append(10);
+        s.set(KeptMeta { seen: 1 });
+    });
+    as_member(&mut st, 2, |s| {
+        s.append(20);
+        s.append(21);
+    });
+    as_member(&mut st, 1, |s| {
+        s.append(11);
+        assert_eq!(s.read_from(Position::START), vec![&10, &11], "member 1 sees its own, in order");
+        assert_eq!(s.get(), Some(&KeptMeta { seen: 1 }));
+    });
+    as_member(&mut st, 2, |s| {
+        assert_eq!(s.read_from(Position::START), vec![&20, &21], "and member 2 its own");
+        assert_eq!(s.read_from(Position(3)), vec![&21], "at the parent's positions");
+        assert!(s.get().is_none(), "member 2 wrote no record");
+    });
+    assert_eq!(st.get().map(|m| m.mine), Some(7), "the parent's own part untouched");
+}
+
+#[test]
+fn a_members_compaction_retires_only_its_own_entries() {
+    let mut st: MemStore<FamilyMeta, Family> = MemStore::default();
+    st.set(FamilyMeta { mine: 7, members: Default::default() });
+    st.append(Family::Mine(0));
+    as_member(&mut st, 1, |s| {
+        s.append(10);
+        s.append(11);
+    });
+    as_member(&mut st, 2, |s| {
+        s.set(KeptMeta { seen: 2 });
+        s.append(20);
+    });
+    as_member(&mut st, 1, |s| s.compact(KeptMeta { seen: 9 }, &|_| false));
+
+    assert_eq!(
+        st.read_from(Position::START),
+        vec![&Family::Mine(0), &Family::Member { key: 2, entry: 20 }],
+        "the parent's own and the other member's are all still readable"
+    );
+    let meta = st.get().unwrap();
+    assert_eq!(meta.mine, 7);
+    assert_eq!(
+        meta.members.get(&1),
+        Some(&KeptMeta { seen: 9 }),
+        "the compacting member's new part"
+    );
+    assert_eq!(meta.members.get(&2), Some(&KeptMeta { seen: 2 }), "the other's unchanged");
+    assert_eq!(st.compactions(), 1, "one compaction");
 }

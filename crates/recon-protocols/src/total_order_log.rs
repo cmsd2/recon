@@ -111,4 +111,10 @@ pub enum LogInd<V> {
     /// nothing further under this identity. Reachable only from an implementation that keeps
     /// durable state; the two transcriptions never raise it. Propagated, never absorbed.
     StorageScopeEnded { peer: NodeId },
+    /// Configuration `epoch`, with these members, now owns the slots. A log whose membership never
+    /// changes never raises it; the two transcriptions are such logs.
+    Configured { epoch: u64, members: std::collections::BTreeSet<NodeId> },
+    /// This process is in no configuration it still serves: the end of its membership scope.
+    /// Propagated, never absorbed; nothing further is ordered here.
+    Left { epoch: u64 },
 }
