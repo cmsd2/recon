@@ -1,8 +1,10 @@
 # The Synod protocol {#sec-synod}
 
 The Synod protocol decides, for each slot, one command among those proposed for it. It is the
-consensus core of Multi-Paxos: Figures 4, 6 and 7 of the survey, with the reductions of §4.1 and
-§4.2 applied and the liveness repairs of Liu, Chand and Stoller [@liu2019]. This chapter treats one
+consensus core of Multi-Paxos: the survey's acceptor, scout, commander and leader
+(@alg-survey-acceptor, @alg-survey-scout, @alg-survey-leader), with the reductions of §4.1 and §4.2
+applied (@sec-source-refinements) and the liveness repairs of Liu, Chand and Stoller
+(@sec-source-liu). This chapter treats one
 *instance*, which runs over a fixed set of acceptors $A$. @sec-reconfiguration explains how the
 replica runs one instance per configuration. @sec-durability adds the storage handshake.
 
@@ -44,8 +46,8 @@ so it propagates them.
 
 ## Structure {#sec-synod-structure}
 
-One protocol per process holds both the acceptor of Figure 4 and the leader of Figure 7. Scouts and
-commanders (Figure 6) are not separate processes. A scout is a field of the leader holding a
+One protocol per process holds both the survey's acceptor and its leader. Scouts and commanders
+(@alg-survey-scout) are not separate processes. A scout is a field of the leader holding a
 `waitfor` set and the pvalues collected so far; a commander is an entry in a map from slot to its
 `waitfor` set, ballot and command. The survey models them as threads because a thread is the
 cheapest way to say "wait for a majority" in the language of its pseudocode. Here they have no
@@ -63,7 +65,7 @@ wrong, and gives the classification used instead.
 
 ## Algorithm {#sec-synod-algorithm}
 
-@alg-acceptor gives the acceptor. It differs from Figure 4 in one clause, the condition under which
+@alg-acceptor gives the acceptor. It differs from the survey's (@alg-survey-acceptor) in one clause, the condition under which
 it accepts, and @sec-synod-accept-geq gives the reason. Every write precedes the message that
 reveals it.
 

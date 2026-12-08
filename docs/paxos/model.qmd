@@ -24,11 +24,9 @@ intersect, and the protocol never relies on their doing so (@sec-reconfiguration
 A process may *crash*, losing all volatile state, and may later *recover*, starting again from what
 it wrote to stable storage. The interval between a start and the next crash is an *incarnation*.
 This is the crash-recovery model of Cachin, Guerraoui and Rodrigues [@cachin2011, ch. 2], with one
-refinement taken from §4.3 of the survey:
-
-> A process that suffers from a power failure but can recover from disk is not theoretically
-> considered crashed; it is simply slow for a while. Only a process that suffers a permanent disk
-> failure would be considered crashed.
+refinement taken from §4.3 of the survey (@sec-source-refinements). There, a process that loses
+power and recovers from its disk is not considered crashed but merely slow, and only a process whose
+disk fails permanently counts as crashed.
 
 We adopt this classification and make it precise. A storage system *acknowledges* a write when the
 call that issues it returns.

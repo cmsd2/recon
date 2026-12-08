@@ -76,6 +76,11 @@ jobs:
           version: 1.10.19
           tinytex: true
 
+      # The setup action installs TinyTeX but leaves its binaries off PATH, and Quarto needs `tlmgr`
+      # on PATH to install any package missing from the list below.
+      - name: Put TinyTeX on PATH
+        run: echo "$HOME/.TinyTeX/bin/x86_64-linux" >> "$GITHUB_PATH"
+
       # rsvg-convert turns the book's Graphviz figures into PDF for LaTeX.
       - name: Install what the PDF needs
         run: |

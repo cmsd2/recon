@@ -42,9 +42,15 @@ this document uses the extension throughout.
 
 ## Reading this document {.unnumbered}
 
-Part I fixes the system model and describes the architecture: how a protocol is structured as an
-event-driven state machine without input or output of its own, how layers compose, and how the
-Multi-Paxos stack and its durable record are assembled. Part II presents the protocol in four
+The book assumes familiarity with the abstractions and notation of Cachin, Guerraoui and Rodrigues,
+and with Paxos as Lamport presents it. It does not assume that the reader has read the survey, Liu,
+Chand and Stoller, or any later paper: @sec-source recalls Paxos briefly, with the definitions the
+proofs rely on, and then presents everything the implementation takes from those papers, restating
+the survey's pseudocode in this book's notation.
+
+Part I fixes the system model, presents the source algorithm, and describes the architecture: how a
+protocol is structured as an event-driven state machine without input or output of its own, how
+layers compose, and how the Multi-Paxos stack and its durable record are assembled. Part II presents the protocol in four
 chapters: the Synod protocol, the replica, durability and recovery, and reconfiguration. Each
 chapter gives the module, the algorithm, the correctness argument, and the departures from the
 source. Part III assesses the result: the resources the protocol consumes, and the evidence on

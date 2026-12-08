@@ -49,60 +49,9 @@ $\textit{Left}$ for the end of its own membership.
 
 ## The source {#sec-replica-source}
 
-Figure 1 of the survey, quoted below for comparison, is the replica the implementation transcribes.
-
-```
-process Replica(leaders, initial_state)
-  var state := initial_state, slot_in := 1, slot_out := 1;
-  var requests := ∅, proposals := ∅, decisions := ∅;
-
-  function propose()
-    while slot_in < slot_out + WINDOW ∧ ∃c : c ∈ requests do
-      if ∃op : ⟨slot_in − WINDOW, ⟨·, ·, op⟩⟩ ∈ decisions ∧ isreconfig(op) then
-        leaders := op.leaders;
-      end if
-      if ∄c' : ⟨slot_in, c'⟩ ∈ decisions then
-        requests := requests \ {c};
-        proposals := proposals ∪ {⟨slot_in, c⟩};
-        ∀λ ∈ leaders : send(λ, ⟨propose, slot_in, c⟩);
-      end if
-      slot_in := slot_in + 1;
-    end while
-  end function
-
-  function perform(⟨κ, cid, op⟩)
-    if (∃s : s < slot_out ∧ ⟨s, ⟨κ, cid, op⟩⟩ ∈ decisions) ∨ isreconfig(op) then
-      slot_out := slot_out + 1;
-    else
-      ⟨next, result⟩ := op(state);
-      atomic
-        state := next; slot_out := slot_out + 1;
-      end atomic
-      send(κ, ⟨response, cid, result⟩);
-    end if
-  end function
-
-  for ever
-    switch receive()
-      case ⟨request, c⟩ :
-        requests := requests ∪ {c};
-      case ⟨decision, s, c⟩ :
-        decisions := decisions ∪ {⟨s, c⟩};
-        while ∃c' : ⟨slot_out, c'⟩ ∈ decisions do
-          if ∃c'' : ⟨slot_out, c''⟩ ∈ proposals then
-            proposals := proposals \ {⟨slot_out, c''⟩};
-            if c'' ≠ c' then requests := requests ∪ {c''};
-          end if
-          perform(c');
-        end while
-    end switch
-    propose();
-  end for
-end process
-```
-
-The survey states five invariants of the replica, which @sec-replica-invariants proves for the
-implementation.
+@alg-survey-replica restates the survey's replica, its Figure 1, which this module implements. The
+survey states five invariants of the replica, R1 to R5 (@tbl-invariants), which
+@sec-replica-invariants proves for the implementation.
 
 ## Algorithm {#sec-replica-algorithm}
 
@@ -283,9 +232,8 @@ is at least any value the replica revealed. A lost compaction leaves an earlier 
 with the entries after it, from which the same value is recovered.
 :::
 
-The survey writes R5 as $\mathit{slot\_in} < \mathit{slot\_out} + \mathit{WINDOW}$, and its sentence
-says that a replica proposes only for slots whose configuration it knows. The formula and the
-sentence differ. The loop in *propose* tests the guard and then increments $\mathit{slot\_in}$, so a
+The survey writes R5 as $\mathit{slot\_in} < \mathit{slot\_out} + \mathit{WINDOW}$, and states it in
+words as proposing only for slots whose configuration is known. The formula and the words differ. The loop in *propose* tests the guard and then increments $\mathit{slot\_in}$, so a
 loop that exits with requests queued leaves $\mathit{slot\_in} = \mathit{slot\_out} + \mathit{WINDOW}$
 exactly, and the strict inequality fails until $\mathit{slot\_out}$ next advances. The implementation
 follows the sentence.
@@ -310,11 +258,10 @@ R5 carries the safety of reconfiguration, and @sec-reconfig-safety uses it.
 A command can be decided in two slots. A replica proposes a command for one slot, a leader forwards
 it, the replica proposes it again after a displacement, and both proposals succeed. §4.2 separates
 the state the leaders and acceptors keep, which is unnecessary once $f+1$ replicas hold a decision,
-from the state the replica keeps to filter duplicates, which it calls unavoidable:
-
-> because commands may be decided in multiple slots, replicas each maintain a set of all decisions
-> to filter out such duplicates. In practice, it is often sufficient if such information is only kept
-> for a certain amount of time, making the probability of duplicate execution negligible.
+from the state the replica keeps to filter duplicates, which it calls unavoidable. Replicas keep the
+decisions they have seen so that a command decided in more than one slot is applied once; the
+survey adds that keeping them only for a limited time usually suffices, since a duplicate arriving
+later is then improbable.
 
 The implementation keeps the decisions for the $\mathit{RETAIN}$ slots below $\mathit{slot\_out}$,
 and $\mathit{performed}$ holds their commands. A duplicate arriving more than $\mathit{RETAIN}$ slots

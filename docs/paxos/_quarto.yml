@@ -13,6 +13,7 @@ book:
     - part: "Foundations"
       chapters:
         - model.qmd
+        - survey.qmd
         - architecture.qmd
     - part: "The protocol"
       chapters:

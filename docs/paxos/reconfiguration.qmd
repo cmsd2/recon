@@ -7,11 +7,10 @@ implementation had to add to make it live.
 
 ## The source {#sec-reconfig-source}
 
-The survey treats reconfiguration in §2.1, through the `isreconfig` branch of Figure 1:
-
-> a client can propose a special reconfiguration command, which is decided in a slot just like any
-> other command. However, if $s$ is the index of the slot in which a new configuration is decided, it
-> does not take effect until slot $s + \mathit{WINDOW}$.
+The survey treats reconfiguration in §2.1, through the reconfiguration branch of its replica
+(@alg-survey-replica). A reconfiguration is a command, proposed and decided in a slot like any other,
+and a configuration decided in slot $s$ takes effect only from slot $s + \mathit{WINDOW}$
+(@sec-source-reconfig).
 
 In the survey a configuration is a set of leaders, and the acceptors are fixed. Liu, Chand and
 Stoller note that "the new leaders can be set up with a new set of acceptors". The implementation
