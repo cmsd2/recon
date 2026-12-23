@@ -263,8 +263,7 @@ forgotten lets a later phase one read the slot as empty at the one acceptor wher
 meet, and no rule local to the returning process recovers what was lost. What the capability SHALL do
 is detect the case wherever a witness is reachable, stop the process, and propagate the ending of
 its storage scope as an indication. The module SHALL state this boundary, why it is where it is, and
-that a replaced server rejoins under a new identity through reconfiguration, which is a later
-change.
+that a replaced server rejoins under a new identity through reconfiguration, which is the replica's.
 
 Swapping an identity underneath a fixed configuration remains unsafe for the reason the previous
 form of this requirement gave: majorities of two different acceptor sets need not intersect.
@@ -394,14 +393,14 @@ seen from each peer — always in memory, and in its own durable record whenever
 for any other reason — and SHALL answer an announcement with the count it holds for the announcer.
 
 A recovered process SHALL NOT answer a `p1a` or a `p2a`, and SHALL NOT take up a ballot, until every
-member of the configuration has answered its announcement. Until then it receives and learns, and
-answers catch-up requests from what it holds.
+member of the instance's configuration has answered its announcement. Until then it receives and
+learns, and answers catch-up requests from what it holds.
 
 The wait is for every member and not a majority because the only witness to a lost write may be a
 single leader that holds this process's promise or accept and has not yet completed a majority with
-it. A member that never answers keeps the recovered process a learner; the module SHALL state that a
-member gone for good while another recovers costs that recovery its vote until reconfiguration, and
-that this is the price of not trusting storage that has not been checked.
+it. A member that never answers keeps the recovered process a learner in that instance; the module
+SHALL state that a member gone for good while another recovers costs that recovery its vote until a
+reconfiguration removes the member, and that the replica's reconfiguration is the remedy.
 
 #### Scenario: A recovered process with an honest store resumes after one round of answers
 
@@ -418,8 +417,8 @@ that this is the price of not trusting storage that has not been checked.
 #### Scenario: A member gone for good keeps a recovered process a learner
 
 - **WHEN** one member has crashed for good and another restarts
-- **THEN** the restarted process never votes, the survivors still decide if they are a majority
-  without it, and the module documents this as the stated cost
+- **THEN** the restarted process never votes in that instance, the survivors still decide if they
+  are a majority without it, and the module documents this as the stated cost and its remedy
 
 #### Scenario: A member's memory of a peer's count survives its own restart
 
@@ -501,20 +500,28 @@ an ending. A layer above may need to know that an answer it was waiting for will
 - **WHEN** the link reports a session with a peer has ended
 - **THEN** this capability raises it, rather than treating the peer as merely slow
 
-### Requirement: The membership is fixed for the run
+### Requirement: The membership is fixed for the instance
 
-The set of acceptors SHALL be fixed when the run begins, and this capability SHALL NOT add or remove
-one.
+The set of acceptors SHALL be fixed when an instance is created, and this capability SHALL NOT add or
+remove one. Majorities are counted over that set, and the argument that two majorities intersect is
+what makes one proposal per slot hold.
 
-Majorities are counted over that set, and the argument that two majorities intersect is what makes
-one proposal per slot hold. Changing the set without deciding the change is what breaks it. The
-source specifies how to change it safely — a reconfiguration command decided in a slot, taking
-effect a window of slots later — and that needs slots, which this capability does not have.
+Membership changes by creating a new instance, not by changing one. The replica above creates an
+instance per configuration and routes each slot to the instance of the configuration that owns it,
+so a slot is only ever decided by one instance and no intersection between two instances' acceptor
+sets is needed. The module SHALL state that its membership is the instance's and that changing it
+is the replica's, through reconfiguration.
 
 #### Scenario: The acceptor set does not change
 
-- **WHEN** a run proceeds, with or without crashes
-- **THEN** the set of acceptors majorities are counted over is the one the run began with
+- **WHEN** an instance runs, with or without crashes
+- **THEN** the set of acceptors majorities are counted over is the one it was created with
+
+#### Scenario: Two instances with different acceptors run side by side
+
+- **WHEN** a process holds instances for two configurations, each deciding its own slots
+- **THEN** each counts majorities over its own acceptors, and neither receives a proposal for a slot
+  the other owns
 
 ### Requirement: The state is bounded, and this is an implementation
 

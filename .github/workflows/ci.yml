@@ -84,10 +84,14 @@ jobs:
         run: echo "$HOME/.TinyTeX/bin/x86_64-linux" >> "$GITHUB_PATH"
 
       # rsvg-convert turns the book's Graphviz figures into PDF for LaTeX.
+      #
+      # `tlmgr` updates itself first: TinyTeX ships a fixed copy, and once the package repository
+      # carries a newer one, the old copy refuses to install anything.
       - name: Install what the PDF needs
         run: |
           sudo apt-get update -q
           sudo apt-get install -y -q librsvg2-bin
+          tlmgr update --self
           tlmgr install koma-script unicode-math lualatex-math fontspec lm lm-math dejavu \
             microtype float caption bookmark xcolor framed fancyvrb booktabs etoolbox \
             tcolorbox pgf environ tikzfill pdfcol mdwtools
