@@ -1,2 +1,5 @@
 /.quarto/
 **/*.quarto_ipynb
+
+# LaTeX kept by a PDF render with `keep-tex`; generated, never a source.
+/*.tex

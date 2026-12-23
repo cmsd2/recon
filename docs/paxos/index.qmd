@@ -61,13 +61,12 @@ which its claims rest.
 
 The pseudocode in this document follows the control flow of the implementation and names the
 function that implements each handler. It omits logging, narration, and the bookkeeping that
-routes a message to the correct handler. Where it differs from the source's figures, the source's
-version is quoted beside it.
+routes a message to the correct handler. @sec-source restates the source's own algorithms, so the
+two can be compared.
 
 ## Status {.unnumbered}
 
-The document describes the code at commit `37fb106` on the branch `multi-paxos-reconfiguration`,
-which adds membership changes to the replica, together with the repair to the Synod leader
-described in @sec-synod-open-rerun, made on the branch `synod-same-ballot-rerun`. The modules carry the status *implementation*: their
-state is bounded by membership, by a window of slots, or by a configured capacity, and never by the
-number of commands handled (@sec-resources).
+The document describes the code on `master` at commit `d62070a`, which includes membership changes
+and the repair to the Synod leader described in @sec-synod-open-rerun. The modules carry the status
+*implementation*: their state is bounded by membership, by a window of slots, or by a configured
+capacity, and never by the number of commands handled (@sec-resources).
